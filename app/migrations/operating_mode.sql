@@ -19,6 +19,26 @@ CREATE TABLE IF NOT EXISTS tenant_mode_changes (
 );
 CREATE INDEX IF NOT EXISTS ix_tenant_mode_changes_tenant_id ON tenant_mode_changes (tenant_id);
 
+-- Offene Entwuerfe aus der Zeit vor NX-030 ohne Testkennzeichen (z. B. Erinnerungen, Eingangsbestaetigungen,
+-- Vertragsversand) einmalig kennzeichnen. Alle Mandanten stehen im Testbetrieb; ohne Kennzeichen wuerde die neue
+-- Versandsperre diese Entwuerfe blockieren. Nur Status 'draft' (noch nicht freigegeben, kein Hash betroffen).
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['outreach_actions', 'rfq_actions', 'negotiation_actions', 'contract_actions'] LOOP
+    IF to_regclass('public.' || t) IS NOT NULL THEN
+      EXECUTE format($q$
+        UPDATE %I SET rendered_subject = '[TEST – ]' || coalesce(rendered_subject, '')
+        WHERE status::text = 'draft'
+          AND coalesce(rendered_subject, '') NOT LIKE '[TEST – ]%%'
+          AND coalesce(rendered_subject, '') NOT LIKE '[TEST] %%'
+          AND coalesce(rendered_subject, '') NOT LIKE 'TEST – %%'
+          AND position('Testlauf, keine Beauftragung.' in coalesce(rendered_body, '')) = 0
+      $q$, t);
+    END IF;
+  END LOOP;
+END $$;
+
 -- Protokoll: fuer die Anwendung nur lesen und anlegen (wie die Freigaben, NX-033).
 -- Keine RLS: Der Plattform-Admin schreibt fuer fremde Mandanten; Lesen fuer Kunden filtert der Code nach tenant_id.
 REVOKE UPDATE, DELETE, TRUNCATE ON tenant_mode_changes FROM negotiatex_app;

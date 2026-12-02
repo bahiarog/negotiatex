@@ -44,6 +44,6 @@ SELECT t AS tabelle,
        has_table_privilege('negotiatex_app', t, 'DELETE') AS "delete",
        has_table_privilege('negotiatex_app', t, 'INSERT') AS "insert"
 FROM unnest(ARRAY['outreach_approvals', 'rfq_approvals', 'negotiation_approvals', 'contract_approvals',
-                  'action_rejections', 'project_events']) AS t
+                  'action_rejections', 'project_events', 'tenant_mode_changes']) AS t
 WHERE to_regclass('public.' || t) IS NOT NULL;
 SELECT has_column_privilege('negotiatex_app', 'project_events', 'emailed_at', 'UPDATE') AS emailed_at_update;

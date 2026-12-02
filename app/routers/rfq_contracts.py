@@ -336,6 +336,7 @@ async def compose_rfq_message(rfq_id: str, candidate_id: str, payload: ComposePa
     if not cand.contact_email:
         raise HTTPException(400, "Kandidat hat keine hinterlegte Kontakt-E-Mail.")
 
+    live = await operating_mode.is_live(db, membership.tenant_id, sourcing_request_id=rfq.sourcing_request_id)
     guard_problems = await _check_cross_bidder_confidentiality(db, rfq.id, membership.tenant_id, cand.id, payload.body)
     if guard_problems:
         raise HTTPException(400, "Vertraulichkeits-Guard blockiert Entwurf (Angebotsdaten eines anderen Bieters erkannt): "
@@ -344,9 +345,8 @@ async def compose_rfq_message(rfq_id: str, candidate_id: str, payload: ComposePa
     action = RFQAction(
         tenant_id=membership.tenant_id, rfq_id=rfq.id, supplier_candidate_id=cand.id, kind=payload.kind,
         recipient_email=cand.contact_email,
-        rendered_subject=operating_mode.mark_subject(payload.subject, await operating_mode.is_live(
-            db, membership.tenant_id, sourcing_request_id=rfq.sourcing_request_id)),
-        rendered_body=payload.body,
+        rendered_subject=operating_mode.mark_subject(payload.subject, live),
+        rendered_body=operating_mode.with_note(payload.body, live),
         status=RFQActionStatus.draft, created_by=str(user.id),
     )
     db.add(action)
@@ -375,6 +375,9 @@ async def approve_rfq_action(rfq_id: str, action_id: str, user=Depends(get_curre
     if guard_problems:
         raise HTTPException(400, "Vertraulichkeits-Guard blockiert Versand: " + "; ".join(guard_problems))
 
+    # NX-030: Betrieb VOR der Freigabe pruefen, damit keine Freigabe ohne Versand zurueckbleibt
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
+                                             sourcing_request_id=rfq.sourcing_request_id)
     if action.status == RFQActionStatus.draft:
         h = _compute_hash(action.recipient_email, action.rendered_subject, action.rendered_body)
         action.payload_hash = h
@@ -389,8 +392,6 @@ async def approve_rfq_action(rfq_id: str, action_id: str, user=Depends(get_curre
     if recomputed != action.payload_hash:
         raise HTTPException(400, "Freigabe ungueltig: Inhalt wurde nach Freigabe veraendert (Hash-Mismatch). Versand verweigert.")
 
-    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
-                                             sourcing_request_id=rfq.sourcing_request_id)
     send_result = send_negotiation_email(to_email=action.recipient_email, subject=action.rendered_subject,
                                           body=action.rendered_body, from_name="NegotiateX.ai")
     if not send_result.get("sent"):
@@ -1066,7 +1067,8 @@ async def draft_contract_send(contract_id: str, payload: ContractActionDraft, us
         raise HTTPException(400, f"Vertrag im Status '{c.status.value}' -- kein neuer Versand-Entwurf noetig/zulaessig.")
 
     subject = operating_mode.mark_subject(payload.subject or f"Vertragsentwurf (Version {c.version})",
-                                          await operating_mode.is_live(db, membership.tenant_id))
+                                          await operating_mode.is_live(db, membership.tenant_id,
+                                                                       sourcing_request_id=c.sourcing_request_id))
     action = ContractAction(
         tenant_id=membership.tenant_id, contract_id=c.id, kind="send_draft",
         recipient_email=payload.recipient_email, rendered_subject=subject, rendered_body=c.body_text,
@@ -1095,12 +1097,13 @@ async def propose_clause(contract_id: str, payload: ClauseProposal, user=Depends
     wird nichts eingefuegt und nichts versendet."""
     c = await _get_contract_or_404(contract_id, membership.tenant_id, db)
     _ensure_contract_not_superseded(c)
+    live = await operating_mode.is_live(db, membership.tenant_id, sourcing_request_id=c.sourcing_request_id)
     action = ContractAction(
         tenant_id=membership.tenant_id, contract_id=c.id, kind="propose_clause",
         clause_category=payload.clause_category, proposed_clause_text=payload.proposed_text,
         recipient_email=payload.recipient_email,
-        rendered_subject=operating_mode.mark_subject(payload.message_subject, await operating_mode.is_live(db, membership.tenant_id)),
-        rendered_body=payload.message_body, status=ContractActionStatus.draft,
+        rendered_subject=operating_mode.mark_subject(payload.message_subject, live),
+        rendered_body=operating_mode.with_note(payload.message_body, live), status=ContractActionStatus.draft,
         contract_version_at_action=c.version, created_by=str(user.id),
     )
     db.add(action)
@@ -1131,6 +1134,9 @@ async def approve_contract_action(contract_id: str, action_id: str, user=Depends
     else:
         body_for_hash = a.rendered_body
 
+    # NX-030: Betrieb VOR der Freigabe pruefen, damit keine Freigabe ohne Versand zurueckbleibt
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, a.rendered_subject, body_for_hash,
+                                             sourcing_request_id=c.sourcing_request_id)
     if a.status == ContractActionStatus.draft:
         h = _compute_hash(a.recipient_email, a.rendered_subject, body_for_hash, a.proposed_clause_text)
         a.payload_hash = h
@@ -1145,7 +1151,6 @@ async def approve_contract_action(contract_id: str, action_id: str, user=Depends
     if recomputed != a.payload_hash:
         raise HTTPException(400, "Freigabe ungueltig: Inhalt wurde nach Freigabe veraendert (Hash-Mismatch). Versand verweigert.")
 
-    await operating_mode.assert_send_allowed(db, membership.tenant_id, a.rendered_subject, body_for_hash)
     send_result = send_negotiation_email(to_email=a.recipient_email, subject=a.rendered_subject,
                                           body=body_for_hash, from_name="NegotiateX.ai")
     if not send_result.get("sent"):

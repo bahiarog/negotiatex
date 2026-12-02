@@ -458,6 +458,9 @@ async def approve_action(
     strategy = await _get_strategy_or_404(case, db)
     action = await _get_action_or_404(case, action_id, db)
 
+    # NX-030: Betrieb VOR der Freigabe pruefen, damit keine Freigabe ohne Versand zurueckbleibt
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
+                                             case_id=case.id)
     if action.status == NegotiationActionStatus.draft:
         # Hash ueber genau das, was jetzt gesendet werden SOLL.
         h = _compute_payload_hash(action.recipient_email, action.rendered_subject, action.rendered_body,
@@ -484,8 +487,6 @@ async def approve_action(
             "(Hash-Mismatch). Versand verweigert. Bitte Fall pruefen und ggf. neu entwerfen.",
         )
 
-    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
-                                             case_id=case.id)
     send_result = send_negotiation_email(
         to_email=action.recipient_email, subject=action.rendered_subject,
         body=action.rendered_body, from_name="NegotiateX.ai",

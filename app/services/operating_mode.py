@@ -63,7 +63,7 @@ def note(live: bool) -> str:
 
 def with_note(body: str, live: bool) -> str:
     """Testhinweis ans Ende setzen, falls er fehlt (z. B. wenn die KI ihn weggelassen hat)."""
-    if live or "Testlauf" in (body or ""):
+    if live or TEST_NOTE in (body or ""):
         return body
     return (body or "").rstrip() + "\n" + TEST_NOTE
 
@@ -76,9 +76,22 @@ def mark_subject(subject: str | None, live: bool) -> str:
     return TEST_PREFIX + s
 
 
+_MARKER_PREFIXES = ("[TEST – ]", "[TEST] ", "TEST – ")
+
+
 def has_test_marker(subject: str | None, body: str | None) -> bool:
+    """Testkennzeichen: fester Betreffpraefix oder der feste Hinweissatz im Text (nicht jedes Vorkommen
+    von "Test"/"Testlauf", damit frei formulierte Texte die Sperre nicht zufaellig aushebeln)."""
     s = subject or ""
-    return s.startswith("[TEST") or s.startswith("TEST") or "Testlauf" in (body or "")
+    return s.startswith(_MARKER_PREFIXES) or TEST_NOTE in (body or "")
+
+
+def strip_marker(subject: str | None) -> str:
+    s = subject or ""
+    for p in _MARKER_PREFIXES:
+        if s.startswith(p):
+            return s[len(p):]
+    return s
 
 
 async def assert_send_allowed(db: AsyncSession, tenant_id, subject, body, **scope) -> None:

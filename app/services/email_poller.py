@@ -387,7 +387,7 @@ async def _check_reminders():
                     currency=strategy.currency, scope_change=False,
                     reason=f"Keine Antwort innerhalb von {REMINDER_DELAY_MINUTES} Minuten.",
                     open_questions=[], recipient_email=strategy.supplier_email,
-                    rendered_subject=operating_mode.mark_subject(f"Erinnerung: {last_out.subject}", live),
+                    rendered_subject=operating_mode.prefix(live) + "Erinnerung: " + operating_mode.strip_marker(last_out.subject),
                     rendered_body=operating_mode.with_note(
                         "Guten Tag,\n\nwir moechten kurz an unsere vorherige Nachricht erinnern und freuen uns "
                         "auf Ihre Rueckmeldung.\n\nFreundliche Gruesse,\nNegotiateX – KI-gestuetzte "

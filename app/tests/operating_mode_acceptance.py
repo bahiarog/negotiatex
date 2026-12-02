@@ -84,7 +84,11 @@ def texts():
     check("mark_subject produktiv", om.mark_subject("Zusage", True), "Zusage")
     check("mark_subject leer", om.mark_subject(None, False), "[TEST – ]")
     check("with_note ergaenzt", om.with_note("Gruesse", False), "Gruesse\nTestlauf, keine Beauftragung.")
-    check("with_note nicht doppelt", om.with_note("x\nTestlauf.", False), "x\nTestlauf.")
+    check("with_note nicht doppelt", om.with_note("x\nTestlauf, keine Beauftragung.", False), "x\nTestlauf, keine Beauftragung.")
+    check("kein Kennzeichen: 'TESTAT' im Betreff", om.has_test_marker("TESTAT Pruefung", ""), False)
+    check("kein Kennzeichen: 'Testlauf' frei im Text", om.has_test_marker("Anfrage", "Ihr Testlauf war gut"), False)
+    check("strip_marker", (om.strip_marker("TEST – Rueckfrage"), om.strip_marker("[TEST – ]Zusage"), om.strip_marker("Zusage")),
+          ("Rueckfrage", "Zusage", "Zusage"))
     check("with_note produktiv", om.with_note("Gruesse", True), "Gruesse")
     check("Kennzeichen NDA-Betreff", om.has_test_marker("[TEST] NDA-Entwurf", "Vertragstext"), True)
     check("Kennzeichen Verhandlung", om.has_test_marker("TEST – Rueckfrage", ""), True)

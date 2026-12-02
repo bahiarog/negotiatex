@@ -611,6 +611,9 @@ async def approve_outreach(
     cand = await _get_candidate_or_404(candidate_id, membership.tenant_id, db)
     action = await _get_action_or_404(action_id, cand.id, db)
 
+    # NX-030: Betrieb VOR der Freigabe pruefen, damit keine Freigabe ohne Versand zurueckbleibt
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
+                                             sourcing_request_id=cand.sourcing_request_id)
     if action.status == OutreachActionStatus.draft:
         h = _compute_hash(action.recipient_email, action.rendered_subject, action.rendered_body)
         action.payload_hash = h
@@ -625,8 +628,6 @@ async def approve_outreach(
     if recomputed != action.payload_hash:
         raise HTTPException(400, "Freigabe ungueltig: Inhalt wurde nach Freigabe veraendert (Hash-Mismatch). Versand verweigert.")
 
-    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
-                                             sourcing_request_id=cand.sourcing_request_id)
     send_result = send_negotiation_email(to_email=action.recipient_email, subject=action.rendered_subject,
                                           body=action.rendered_body, from_name="NegotiateX.ai")
     if not send_result.get("sent"):
