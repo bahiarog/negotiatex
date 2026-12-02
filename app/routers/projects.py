@@ -52,6 +52,7 @@ from models_sourcing import (
 from models_v2 import Case, CaseEvent, CaseStatus, Membership, SupplierV2, Tenant
 from routers.auth import User
 from services.project_results import compute_result, offer_total
+from services import operating_mode
 from services.projects import add_event, notify_team
 
 logger = logging.getLogger(__name__)
@@ -257,20 +258,21 @@ async def _ensure_rfq(db: AsyncSession, p: Project, req: SourcingRequest, user_i
             spec.append(f"Benoetigt bis: {p.needed_by:%d.%m.%Y}")
         rfq = RFQ(tenant_id=p.tenant_id, sourcing_request_id=req.id, spec_text="\n\n".join(spec),
                   expected_quantity=p.quantity, expected_unit=p.unit, currency=p.currency or "EUR",
-                  deadline=datetime.utcnow() + timedelta(days=3), test_mode=True, created_by=str(user_id))
+                  deadline=datetime.utcnow() + timedelta(days=3), test_mode=not await operating_mode.is_live(db, p.tenant_id, project=p),
+                  created_by=str(user_id))
         db.add(rfq)
         await db.flush()
     p.rfq_id = rfq.id
     return rfq
 
 
-def _first_contact(p: Project, cand: SupplierCandidate) -> tuple[str, str]:
+def _first_contact(p: Project, cand: SupplierCandidate, live: bool) -> tuple[str, str]:
     teaser = (p.description or p.title or "")[:900]
     termin = f"Gewuenschter Zeitraum: bis {p.needed_by:%d.%m.%Y}.\n\n" if p.needed_by else ""
-    subject = FIRST_CONTACT_SUBJECT.format(prefix="[TEST – ]", titel=(p.title or "")[:70], token=str(cand.id)[:8])
+    subject = FIRST_CONTACT_SUBJECT.format(prefix=operating_mode.prefix(live), titel=(p.title or "")[:70], token=str(cand.id)[:8])
     body = FIRST_CONTACT_BODY.format(
         anrede=f" {cand.contact_name}" if cand.contact_name else "", leistung=p.service_type or "Dienstleistung",
-        teaser=teaser, termin=termin, testnote=".\nTestlauf, keine Beauftragung.",
+        teaser=teaser, termin=termin, testnote="." if live else ".\n" + operating_mode.TEST_NOTE,
     )
     return subject, body
 
@@ -1217,7 +1219,7 @@ async def select_candidates(project_id: str, payload: SelectPayload, access: Acc
         await db.flush()
         if email:
             seen.add(email)
-            subject, body = _first_contact(p, cand)
+            subject, body = _first_contact(p, cand, await operating_mode.is_live(db, p.tenant_id, project=p))
             db.add(OutreachAction(tenant_id=p.tenant_id, supplier_candidate_id=cand.id, kind="first_contact",
                                   reminder_number=0, recipient_email=email, rendered_subject=subject, rendered_body=body,
                                   status=OutreachActionStatus.draft, created_by=uid))
@@ -1458,15 +1460,18 @@ async def award(project_id: str, payload: AwardPayload, access: Access = Depends
     p.decision_note = payload.note
     rfq.status, rfq.awarded_offer_id, rfq.awarded_by, rfq.awarded_at = RFQStatus.awarded, offer.id, uid, datetime.utcnow()
     total = offer_total(offer, p.quantity)
+    live = await operating_mode.is_live(db, p.tenant_id, project=p)
+    sign = "Freundliche Gruesse,\nNegotiateX – KI-gestuetzte Beschaffungskoordination." + ("" if live else "\n" + operating_mode.TEST_NOTE)
     if winner.contact_email:
         db.add(RFQAction(
             tenant_id=p.tenant_id, rfq_id=rfq.id, supplier_candidate_id=winner.id, kind="award_notice",
-            recipient_email=winner.contact_email, rendered_subject=f"Zusage: {p.title} / {str(winner.id)[:8]}",
+            recipient_email=winner.contact_email,
+            rendered_subject=f"{operating_mode.prefix(live)}Zusage: {p.title} / {str(winner.id)[:8]}",
             rendered_body=(f"Guten Tag,\n\nvielen Dank fuer Ihr Angebot. Wir freuen uns, Ihnen mitzuteilen, dass sich der "
                            f"Auftraggeber fuer Ihr Angebot entschieden hat (Gesamtpreis {total} {offer.currency} netto, "
                            "wie zuletzt angeboten).\n\nDie Beauftragung erfolgt gesondert durch den Auftraggeber; mit dieser "
                            "Nachricht kommt noch kein Vertrag zustande. Wir melden uns zu den naechsten Schritten.\n\n"
-                           "Freundliche Gruesse,\nNegotiateX – KI-gestuetzte Beschaffungskoordination.\nTestlauf, keine Beauftragung."),
+                           + sign),
             status=RFQActionStatus.draft, created_by=uid))
     declined = 0
     for c in await _project_candidates(db, p):
@@ -1477,11 +1482,11 @@ async def award(project_id: str, payload: AwardPayload, access: Access = Depends
             continue
         db.add(RFQAction(
             tenant_id=p.tenant_id, rfq_id=has_offer.rfq_id, supplier_candidate_id=c.id, kind="decline_notice",
-            recipient_email=c.contact_email, rendered_subject=f"Ihre Angebotsabgabe: {p.title} / {str(c.id)[:8]}",
+            recipient_email=c.contact_email,
+            rendered_subject=f"{operating_mode.prefix(live)}Ihre Angebotsabgabe: {p.title} / {str(c.id)[:8]}",
             rendered_body=("Guten Tag,\n\nvielen Dank fuer Ihr Angebot und die Zeit, die Sie investiert haben. Der Auftraggeber "
                            "hat sich in diesem Fall fuer ein anderes Angebot entschieden. Wir wuerden uns freuen, Sie bei "
-                           "kuenftigen Anfragen wieder zu beruecksichtigen.\n\nFreundliche Gruesse,\nNegotiateX – "
-                           "KI-gestuetzte Beschaffungskoordination.\nTestlauf, keine Beauftragung."),
+                           "kuenftigen Anfragen wieder zu beruecksichtigen.\n\n" + sign),
             status=RFQActionStatus.draft, created_by=uid))
         declined += 1
     await db.flush()

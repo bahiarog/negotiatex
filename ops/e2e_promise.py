@@ -349,13 +349,67 @@ async def run(ctx):
             if r.status_code not in (403, 404):
                 check("Mandanten", "Echtes fremdes Vorhaben fuer A unsichtbar", False, str(r.status_code))
 
+        # ---- 6. Test- und Produktivbetrieb (NX-030), mit Mandant B ------------------------------------------
+        first = sent[0] if sent else {}
+        check("Betrieb", "Standard Testbetrieb: Erstanfrage mit Testkennzeichen",
+              first.get("subject", "").startswith("[TEST") and "Testlauf, keine Beauftragung." in first.get("body", ""),
+              first.get("subject", "")[:60])
+        r = await cl.post(f"/api/v1/platform/tenants/{ctx['b']}/operating-mode", headers=hb,
+                          json={"live": True, "reason": "E2E: Kunde will sich selbst freischalten"})
+        check("Betrieb", "Kunde kann den Produktivbetrieb nicht selbst einschalten", r.status_code == 403, str(r.status_code))
+        # Umschalten wie durch den Plattform-Admin: Endpunkt-Funktion direkt, ohne einen echten Admin-Nutzer anzulegen
+        import types as _t
+        from fastapi import HTTPException as _HE
+        from database import AsyncSessionLocal, engine as app_engine
+        from routers.administration import ModePayload, set_operating_mode
+        admin_stub = _t.SimpleNamespace(id="e2e-plattform-admin", email="e2e-admin@example.invalid")
+        async with AsyncSessionLocal() as db:
+            try:
+                await set_operating_mode(str(ctx["b"]), ModePayload(live=True, reason="kurz"), user=admin_stub, db=db)
+                short_ok = False
+            except _HE as e:
+                short_ok = e.status_code == 422
+            await set_operating_mode(str(ctx["b"]), ModePayload(live=True, reason="E2E: Pilot freigeschaltet"),
+                                     user=admin_stub, db=db)
+        check("Betrieb", "Umschalten nur mit Begruendung", short_ok)
+        supplier_b = f"e2e-dienstleister-b-{STAMP}@example.invalid"
+        pb = await call("POST", "/projects", hb, json={
+            "title": f"E2E Produktiv {STAMP}", "service_type": "Fotografie", "description": "Produktfotos, 20 Motive.",
+            "budget_ceiling": "3000", "currency": "EUR"})
+        await call("POST", f"/projects/{pb['id']}/start", hb, json={"confirm_mandate": True})
+        await call("POST", f"/projects/{pb['id']}/candidates", hb, json={"items": [{
+            "source": "manual", "company_name": "E2E Fotostudio", "contact_email": supplier_b}]})
+        db_ = await call("GET", f"/projects/{pb['id']}", hb)
+        dr = [x for x in (db_.get("workspace") or {}).get("drafts") or [] if x["kind"] == "outreach"]
+        async with admin_engine.connect() as c:
+            live_draft = (await c.execute(text("SELECT rendered_subject, rendered_body FROM outreach_actions WHERE tenant_id = :t "
+                                               "ORDER BY created_at DESC LIMIT 1"), {"t": ctx["b"]})).first()
+        check("Betrieb", "Produktivbetrieb: Entwurf ohne Testkennzeichen", live_draft is not None and len(dr) == 1
+              and not live_draft[0].startswith("[TEST") and "Testlauf" not in live_draft[1], (live_draft or [""])[0][:60])
+        async with AsyncSessionLocal() as db:
+            await set_operating_mode(str(ctx["b"]), ModePayload(live=False, reason="E2E: zurueck in den Testbetrieb"),
+                                     user=admin_stub, db=db)
+        r = await cl.post(f"/api/v1/projects/{pb['id']}/drafts/outreach/{dr[0]['id'] if dr else 'x'}/approve", headers=hb)
+        check("Betrieb", "Zurueck im Testbetrieb: Entwurf ohne Kennzeichen wird nicht versendet",
+              r.status_code == 409 and not mails_to(supplier_b), f"{r.status_code}, {len(mails_to(supplier_b))} Mail(s)")
+        async with admin_engine.connect() as c:
+            log = (await c.execute(text("SELECT count(*) FROM tenant_mode_changes WHERE tenant_id = :t AND changed_by = :u"),
+                                   {"t": ctx["b"], "u": "e2e-plattform-admin"})).scalar()
+        try:
+            async with app_engine.begin() as c:
+                await c.execute(text("UPDATE tenant_mode_changes SET reason = 'manipuliert' WHERE tenant_id = :t"), {"t": ctx["b"]})
+            locked = False
+        except Exception:
+            locked = True
+        check("Betrieb", "Umschaltungen protokolliert und nicht aenderbar", log == 2 and locked, f"{log} Eintraege, gesperrt={locked}")
+
         foreign = [m["to"] for m in SENT if not m["to"].endswith("@example.invalid")]
         check("Sicherheit", "Alle abgefangenen Mails nur an Test-Adressen", not foreign, ", ".join(foreign)[:120])
         check("Sicherheit", "Kein SMTP-Versuch, KI nur als Attrappe", not SMTP_ATTEMPTS and len(AI_CALLS) > 0,
               f"{len(SENT)} Mails abgefangen, {len(AI_CALLS)} KI-Attrappen, {len(SMTP_ATTEMPTS)} SMTP-Versuche")
 
 
-EXPECTED_CHECKS = 34  # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
+EXPECTED_CHECKS = 40 # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
 
 
 async def main():

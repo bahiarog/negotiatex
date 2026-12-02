@@ -379,17 +379,19 @@ async def _check_reminders():
                 if not strategy:
                     continue
 
+                from services import operating_mode
+                live = await operating_mode.is_live(db, case.tenant_id, case_id=case.id)
                 reminder = NegotiationAction(
                     case_id=case.id, tenant_id=case.tenant_id, round_number=0,
                     action_type=NegotiationActionType.send_reminder, proposed_price_net=None,
                     currency=strategy.currency, scope_change=False,
                     reason=f"Keine Antwort innerhalb von {REMINDER_DELAY_MINUTES} Minuten.",
                     open_questions=[], recipient_email=strategy.supplier_email,
-                    rendered_subject=f"Erinnerung: {last_out.subject}",
-                    rendered_body=(
+                    rendered_subject=operating_mode.prefix(live) + "Erinnerung: " + operating_mode.strip_marker(last_out.subject),
+                    rendered_body=operating_mode.with_note(
                         "Guten Tag,\n\nwir moechten kurz an unsere vorherige Nachricht erinnern und freuen uns "
                         "auf Ihre Rueckmeldung.\n\nFreundliche Gruesse,\nNegotiateX – KI-gestuetzte "
-                        "Verhandlungsassistenz.\nTestlauf, keine Beauftragung."
+                        "Verhandlungsassistenz.", live
                     ),
                     status=NegotiationActionStatus.draft, case_version_at_draft=case.case_version,
                 )
@@ -438,14 +440,16 @@ async def _check_outreach_reminders():
                     # -> Timer stornieren statt Reminder zu erzeugen.
                     timer.fired = True
                     continue
+                from services import operating_mode
+                live = await operating_mode.is_live(db, timer.tenant_id, sourcing_request_id=cand.sourcing_request_id)
                 reminder = OutreachAction(
                     tenant_id=timer.tenant_id, supplier_candidate_id=cand.id, kind="reminder",
                     reminder_number=timer.reminder_number, recipient_email=cand.contact_email,
-                    rendered_subject=f"Erinnerung ({timer.reminder_number}/2): Anfrage zu {(cand.service_match_note or cand.company_name)[:120]} / {str(cand.id)[:8]}",
-                    rendered_body=(
+                    rendered_subject=f"{operating_mode.prefix(live)}Erinnerung ({timer.reminder_number}/2): Anfrage zu {(cand.service_match_note or cand.company_name)[:120]} / {str(cand.id)[:8]}",
+                    rendered_body=operating_mode.with_note(
                         "Guten Tag,\n\nwir moechten kurz an unsere vorherige Anfrage erinnern und freuen uns "
                         "auf Ihre Rueckmeldung, ob grundsaetzlich Interesse an einer Angebotsabgabe besteht.\n\n"
-                        "Freundliche Gruesse,\nNegotiateX – KI-gestuetzte Beschaffungskoordination.\nTestlauf."
+                        "Freundliche Gruesse,\nNegotiateX – KI-gestuetzte Beschaffungskoordination.", live
                     ),
                     status=OutreachActionStatus.draft,
                 )

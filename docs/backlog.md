@@ -52,7 +52,7 @@ Abgleich des Versprechens „kauft ein, prüft AGB und Konditionen, verhandelt, 
 
 | ID | Thema | Status | Aufwand | Risiko |
 |---|---|---|---|---|
-| NX-030 | Produktivbetrieb statt festem „Testlauf, keine Beauftragung“: Einstellung je Mandant/Vorhaben, Standard Test, Umschalten nur Admin und protokolliert | freigegeben (Rafael, 24.11.2026) | M | hoch (vorher Rechtsrahmen/Haftung) |
+| NX-030 | Produktivbetrieb statt festem „Testlauf, keine Beauftragung“: Einstellung je Mandant/Vorhaben, Standard Test, Umschalten nur Admin und protokolliert | QA-Freigabe 02.12.2026 (0154f7c), Deploy offen; Vorhaben-Umschalter nur per API | M | hoch (vorher Rechtsrahmen/Haftung) |
 | NX-031 | Auftragsdokument aus dem Zuschlag: PDF mit Zahlen nur aus der beauftragten Angebotsversion, im Data Center mit SHA-256, Versand nur nach hash-gebundener Freigabe, Rückbestätigung zuordnen | freigegeben (Rafael, 24.11.2026) | L | hoch (Vorlage von Legal freigeben) |
 | NX-032 | Prüfpaket je Vorhaben: ZIP mit Zeitstrahl, Freigaben/Ablehnungen, Mails im Original, Dokumentversionen, Prüfberichten, Ergebnis und manifest.json mit Hashes; Mandantentrennung getestet | freigegeben (Rafael, 24.11.2026) | L | mittel |
 | NX-033 | Unveränderlichkeit: kein UPDATE/DELETE auf Freigaben und Zeitstrahl für die App-Rolle, Ablehnungen mit Akteur, Aufbewahrungssperre der Belege ab Zuschlag, Dubletten verknüpfen statt umhängen | erledigt (deployt b9de08b, Migration + Trockenlauf 24.11.2026) | M | mittel |

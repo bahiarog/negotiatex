@@ -35,6 +35,7 @@ from models_negotiation import (
     NegotiationApproval, EmailMessage, EmailDirection, NegotiationException, NegotiationExceptionType,
 )
 from routers.cases import _transition, _get_case_or_404
+from services import operating_mode
 from services.email_sender import send_negotiation_email
 from services.negotiation_classifier import classify_reply, _extract_prices
 
@@ -192,7 +193,7 @@ def _post_render_check(body: str, price: Decimal, strategy: NegotiationStrategy)
 
 
 EMAIL_DRAFT_SYSTEM_PROMPT = """Du formulierst eine einzelne Verhandlungs-E-Mail auf Deutsch im Namen \
-von NegotiateX, einer KI-gestuetzten Verhandlungsassistenz, im Testlauf-Modus. Du hast KEINE \
+von NegotiateX, einer KI-gestuetzten Verhandlungsassistenz{modus}. Du hast KEINE \
 Werkzeuge und loest selbst nichts aus -- du lieferst ausschliesslich den E-Mail-Text. Ein Mensch \
 muss die E-Mail getrennt freigeben, bevor sie je versendet wird.
 
@@ -204,15 +205,22 @@ nicht zwingend wortgleich, aber ohne sie zu veraendern oder wegzulassen).
 Rabatte.
 - Schreibe sachlich, hoeflich, kurz (max. ca. 150 Woerter), im Register geschaeftlicher \
 Einkaufskorrespondenz.
-- Beende die E-Mail mit dem Hinweis 'Testlauf, keine Beauftragung.' und der Signatur \
-'NegotiateX – KI-gestuetzte Verhandlungsassistenz.'
+- Beende die E-Mail {hinweis}mit der Signatur 'NegotiateX – KI-gestuetzte Verhandlungsassistenz.'
 
 Antworte AUSSCHLIESSLICH als JSON-Objekt mit genau den Feldern "subject" und "body", ohne \
 Markdown-Codeblock, ohne Erklaerung."""
 
 
+def _system_prompt(live: bool) -> str:
+    """NX-030: im Testbetrieb mit Testhinweis, im Produktivbetrieb ohne."""
+    if live:
+        return EMAIL_DRAFT_SYSTEM_PROMPT.replace("{modus}", "").replace("{hinweis}", "")
+    return (EMAIL_DRAFT_SYSTEM_PROMPT.replace("{modus}", ", im Testlauf-Modus")
+            .replace("{hinweis}", "mit dem Hinweis 'Testlauf, keine Beauftragung.' und "))
+
+
 def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: int, price: Decimal,
-                        counter_price: Optional[Decimal]) -> tuple[str, str]:
+                        counter_price: Optional[Decimal], live: bool = False) -> tuple[str, str]:
     """Ruft Anthropic auf (KEIN tools=), um Betreff+Text zu formulieren.
     Faellt bei jedem Fehler ODER wenn der Post-Render-Check fehlschlaegt auf
     eine deterministische Vorlage zurueck (Wortlaut aus A3/A4 des
@@ -228,7 +236,8 @@ def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: 
         # zerstoeren).
         return f"{n:,.0f}".replace(",", ".")
 
-    subject_fallback = f"TEST – Rueckfrage zu Angebot {case.title}"
+    subject_fallback = f"{'' if live else 'TEST – '}Rueckfrage zu Angebot {case.title}"
+    testnote = "" if live else "\n" + operating_mode.TEST_NOTE
     if round_number == 1:
         body_fallback = (
             f"Guten Tag,\n\nvielen Dank fuer Ihr Angebot ueber {_fmt(strategy.starting_price_net)} € netto "
@@ -238,7 +247,7 @@ def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: 
             f"Liefertermin ({strategy.delivery_date}) sollen dabei unveraendert bleiben. Bitte teilen Sie "
             f"uns mit, ob diese Konditionen moeglich sind oder welches Gegenangebot Sie bei unverandertem "
             f"Umfang machen koennen.\n\nFreundliche Gruesse,\nNegotiateX – KI-gestuetzte "
-            f"Verhandlungsassistenz.\nTestlauf, keine Beauftragung."
+            f"Verhandlungsassistenz.{testnote}"
         )
     else:
         counter_txt = f"{_fmt(counter_price)} €" if counter_price else "Ihr Gegenangebot"
@@ -247,9 +256,9 @@ def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: 
             f"netto. Koennen Sie die Leistung zu einem Gesamtpreis von {_fmt(price)} € netto anbieten? Der "
             f"vereinbarte Leistungsumfang ({strategy.scope_text}), die Nutzungsrechte "
             f"({strategy.usage_rights_text}) und der Liefertermin ({strategy.delivery_date}) sollen dabei "
-            f"unveraendert bleiben. Dies ist unser letzter Vorschlag in diesem Testlauf; die Entscheidung "
+            f"unveraendert bleiben. Dies ist unser letzter Vorschlag {'in dieser Verhandlung' if live else 'in diesem Testlauf'}; die Entscheidung "
             f"ueber Ihre Antwort liegt anschliessend beim Auftraggeber.\n\nFreundliche Gruesse,\nNegotiateX "
-            f"– KI-gestuetzte Verhandlungsassistenz.\nTestlauf, keine Beauftragung."
+            f"– KI-gestuetzte Verhandlungsassistenz.{testnote}"
         )
 
     api_key = _os.getenv("ANTHROPIC_API_KEY", "").strip()
@@ -274,7 +283,7 @@ def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: 
             model="claude-sonnet-5",
             max_tokens=1000,
             thinking={"type": "disabled"},  # sonst verbraucht das Nachdenken das Token-Budget, Antwort bliebe leer
-            system=EMAIL_DRAFT_SYSTEM_PROMPT,
+            system=_system_prompt(live),
             messages=[{"role": "user", "content": user_prompt}],
         )
         raw = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text").strip()
@@ -283,10 +292,11 @@ def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: 
         subject = str(data.get("subject") or subject_fallback)
         body = str(data.get("body") or body_fallback)
 
-        if _post_render_check(body, price, strategy):
+        if _post_render_check(body, price, strategy) or (live and "Testlauf" in body):
             logger.warning("Negotiation draft: LLM-Text bestand Post-Render-Check nicht -> Fallback-Vorlage verwendet.")
             return subject_fallback, body_fallback
-        return subject, body
+        # Im Testbetrieb Kennzeichnung erzwingen, auch wenn die KI sie weglaesst.
+        return operating_mode.mark_subject(subject, live), operating_mode.with_note(body, live)
     except Exception:
         logger.exception("Negotiation draft: LLM-Rendering fehlgeschlagen -> Fallback-Vorlage verwendet.")
         return subject_fallback, body_fallback
@@ -401,7 +411,8 @@ async def draft_action(
     from services.agent_log import track
     async with track("verhandler", f"Preisvorschlag Runde {round_number} formulieren", tenant_id=case.tenant_id,
                      object_ref=case.title) as run:
-        subject, body = _render_email_text(case, strategy, round_number, price, counter_price)
+        live = await operating_mode.is_live(db, membership.tenant_id, case_id=case.id)
+        subject, body = _render_email_text(case, strategy, round_number, price, counter_price, live)
         run.outcome = f"Vorschlag {price} {strategy.currency} netto – wartet auf Freigabe"
         run.add_pending(1)
     post_problems = _post_render_check(body, price, strategy)
@@ -447,6 +458,9 @@ async def approve_action(
     strategy = await _get_strategy_or_404(case, db)
     action = await _get_action_or_404(case, action_id, db)
 
+    # NX-030: Betrieb VOR der Freigabe pruefen, damit keine Freigabe ohne Versand zurueckbleibt
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
+                                             case_id=case.id)
     if action.status == NegotiationActionStatus.draft:
         # Hash ueber genau das, was jetzt gesendet werden SOLL.
         h = _compute_payload_hash(action.recipient_email, action.rendered_subject, action.rendered_body,
