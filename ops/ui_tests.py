@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,6 +35,8 @@ CONFIG = os.path.join(REPO, "ops", "ui_tests.local.json")
 RESULTS = os.path.join(REPO, "ops", "ui-results")
 ROLES = ("kunde", "experte", "admin")
 TOKEN_MINUTES = 20
+SSH_ATTEMPTS = 4
+SSH_RETRY_SECONDS = 60
 
 # Laeuft im Backend-Container: Konten per E-Mail nachschlagen und kurzlebige Tokens signieren.
 # Gibt nur die Tokens aus (JSON), nie den Schluessel.
@@ -82,7 +85,14 @@ def load_config():
 def mint_tokens(cfg) -> dict:
     roles = {r: cfg[r] for r in ROLES}
     remote = "docker exec -i negotiatex-backend python - " + shlex.quote(json.dumps(roles))
-    r = subprocess.run(ssh_cmd() + ["bash -c " + shlex.quote(remote)], input=MINT.encode(), capture_output=True)
+    # ssh meldet Verbindungsfehler mit Exit-Code 255 (z. B. Netz nach dem Aufwachen des PCs noch nicht da):
+    # dann bis zu dreimal im Abstand von 60 s erneut versuchen. Andere Fehler sofort melden.
+    for attempt in range(1, SSH_ATTEMPTS + 1):
+        r = subprocess.run(ssh_cmd() + ["bash -c " + shlex.quote(remote)], input=MINT.encode(), capture_output=True)
+        if r.returncode != 255 or attempt == SSH_ATTEMPTS:
+            break
+        print(f"Server nicht erreichbar (Versuch {attempt}/{SSH_ATTEMPTS}), neuer Versuch in {SSH_RETRY_SECONDS} s ...", flush=True)
+        time.sleep(SSH_RETRY_SECONDS)
     if r.returncode != 0:
         raise SystemExit("Tokens konnten nicht erzeugt werden:\n" + r.stderr.decode(errors="replace")[-2000:])
     tokens = json.loads(r.stdout.decode().strip().splitlines()[-1])
