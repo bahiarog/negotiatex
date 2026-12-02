@@ -606,8 +606,10 @@ function tabOverview(box, d, ws) {
     </div></div></div>
     <div class="card"><div class="card-h"><h3>Ergebnis</h3><a href="/einsparungen" class="dim">Einsparungen</a></div><div class="card-b">${resultHtml(r)}
       ${p.status === 'awarded' && !p.invoiced_amount && (v.can_decide || v.procurement) ? `<form id="inv" style="margin-top:14px"><label class="f" for="inv-a">Abgerechneter Betrag (netto)</label>
-        <div style="display:flex;gap:6px"><input id="inv-a" type="number" step="0.01" data-field="amount"><button class="btn sm pri">Erfassen</button></div>
-        <div class="hint">Damit wird die Einsparung als „realisiert“ ausgewiesen.</div></form>` : ''}</div></div>
+        <input id="inv-a" type="number" step="0.01" data-field="amount">
+        ${evidenceFields('inv-e')}
+        <div class="hint">Damit wird die Einsparung als „realisiert“ ausgewiesen.</div>
+        <div style="margin-top:10px"><button class="btn sm pri">Erfassen</button></div></form>` : ''}</div></div>
     ${d.candidates.length ? `<div class="card"><div class="card-h"><h3>Dienstleister</h3></div><ul class="list">${d.candidates.map(c => `<li><span>${esc(c.company_name)}${c.is_incumbent ? ' <span class="tag">Ihr Anbieter</span>' : ''}</span>
       <span class="tag ${c.has_offer ? 'good' : ['declined', 'rejected'].includes(c.status) ? 'bad' : ''}">${c.has_offer ? 'Angebot liegt vor' : esc(c.status_label)}</span></li>`).join('')}</ul></div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -616,10 +618,26 @@ function tabOverview(box, d, ws) {
     </div>
   </div></div>`;
   const $ = s => document.getElementById(s);
-  if ($('inv')) $('inv').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { clearErrors(); await api(`/projects/${p.id}/invoice`, { json: { amount: $('inv-a').value } }); toast('Betrag erfasst'); reloadProject(); }); };
+  if ($('inv')) $('inv').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { clearErrors(); const ev = await evidencePayload(p.id, 'invoice', $('inv'), 'inv-e'); await api(`/projects/${p.id}/invoice`, { json: { amount: $('inv-a').value, ...ev } }); toast('Betrag erfasst'); reloadProject(); }); };
   if ($('p-cancel')) $('p-cancel').onclick = e => { if (confirm('Vorhaben abbrechen? Offene Entwürfe werden verworfen.')) busy(e.target, async () => { await api(`/projects/${p.id}/cancel`, { method: 'POST' }); reloadProject(); }); };
   if ($('p-arch')) $('p-arch').onclick = e => busy(e.target, async () => { await api(`/projects/${p.id}/archive${p.archived_at ? '?restore=true' : ''}`, { method: 'POST' }); toast(p.archived_at ? 'Wiederhergestellt' : 'Archiviert'); reloadProject(); });
 }
+
+/* NX-036: Nachweis fuer Verhandlungsergebnis und Abrechnung: Beleg hochladen oder begruenden */
+function evidenceFields(id) {
+  return `<label class="f" for="${id}-f">Beleg (z. B. Bestätigung des Anbieters oder Rechnung)</label>
+    <input id="${id}-f" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.csv" data-field="evidence_file">
+    <label class="f" for="${id}-r">Oder Begründung, falls kein Beleg vorliegt</label>
+    <input id="${id}-r" type="text" maxlength="1000" data-field="evidence" placeholder="z. B. telefonisch vereinbart am …">
+    <div class="hint">Ohne Beleg wird der Wert als „manuell“ gekennzeichnet – auch im Export.</div>`;
+}
+async function evidencePayload(pid, kind, root, id) {
+  const f = root.querySelector('#' + id + '-f').files[0];
+  if (f) { const fd = new FormData(); fd.append('kind', kind); fd.append('file', f); return { document_id: (await api(`/projects/${pid}/evidence`, { body: fd })).document_id }; }
+  return { manual_reason: root.querySelector('#' + id + '-r').value };
+}
+const EVTAG = { document: '<span class="tag good">Beleg</span>', manual: '<span class="tag warn">manuell</span>', none: '<span class="tag">ohne Nachweis</span>' };
+function evidenceTag(kind, labelText) { return kind ? `<span title="${esc(labelText || '')}">${EVTAG[kind] || esc(kind)}</span>` : ''; }
 
 function resultHtml(r) {
   if (!r) return NA;
@@ -627,8 +645,8 @@ function resultHtml(r) {
   rows.push(`<div>Status</div><div><b>${esc(r.state_label)}</b></div>`);
   rows.push(`<div>Ausgangsbasis</div><div>${r.baseline ? money(r.baseline, r.currency) + `<div class="dim">${esc(r.baseline_label || '')}${r.baseline_date ? ', ' + dateDe(r.baseline_date) : ''}</div>` : NA}</div>`);
   if (r.potential) rows.push(`<div>Potenzial</div><div>${money(r.potential, r.currency)}<div class="dim">${esc(r.potential_label || '')}</div></div>`);
-  rows.push(`<div>Vereinbart</div><div>${r.agreed != null ? money(r.agreed, r.currency) + (r.agreed_at ? `<div class="dim">${dateDe(r.agreed_at)}</div>` : '') : NA}</div>`);
-  rows.push(`<div>Realisiert</div><div>${r.realized != null ? money(r.realized, r.currency) + (r.realized_at ? `<div class="dim">Abrechnung ${dateDe(r.realized_at)}</div>` : '') : NA}</div>`);
+  rows.push(`<div>Vereinbart</div><div>${r.agreed != null ? money(r.agreed, r.currency) + ' ' + evidenceTag(r.agreed_evidence, r.agreed_evidence_label) + (r.agreed_at ? `<div class="dim">${dateDe(r.agreed_at)}</div>` : '') : NA}</div>`);
+  rows.push(`<div>Realisiert</div><div>${r.realized != null ? money(r.realized, r.currency) + ' ' + evidenceTag(r.realized_evidence, r.realized_evidence_label) + (r.realized_at ? `<div class="dim">Abrechnung ${dateDe(r.realized_at)}</div>` : '') : NA}</div>`);
   rows.push(`<div>Gebühr</div><div>${r.fee != null ? money(r.fee, r.currency) + `<div class="dim">${esc(r.fee_pct)} %${r.fee_provisional ? ', vorläufig' : ''}</div>` : r.fee_pct ? NA : '<span class="na">kein Satz vereinbart</span>'}</div>`);
   rows.push(`<div>Nettoeffekt</div><div>${r.net != null ? '<b>' + money(r.net, r.currency) + '</b>' : NA}</div>`);
   return `<div class="kv" style="grid-template-columns:120px 1fr">${rows.join('')}</div>`;
@@ -694,9 +712,10 @@ function tabOffers(box, d, ws) {
   box.querySelectorAll('[data-res]').forEach(b => b.onclick = () => {
     const r = panel(b.dataset.res, `<h3>Verhandlungsergebnis übernehmen</h3><form><label class="f" for="rt">Vereinbarter Gesamtpreis (netto)</label><input id="rt" type="number" step="0.01" data-field="total_price" value="${esc(b.dataset.counter)}" style="max-width:240px">
       <div class="hint">Wird als neue Angebotsversion gespeichert; das Erstangebot bleibt als Ausgangsbasis erhalten.</div>
+      ${evidenceFields('rt-e')}
       <div class="formbar"><button class="btn pri">Übernehmen</button><button type="button" class="btn ghost" data-close>Abbrechen</button></div></form>`);
     r.querySelector('[data-close]').onclick = () => { r.hidden = true; r.classList.remove('panel-open'); };
-    r.querySelector('form').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { clearErrors(); await api(`/projects/${p.id}/offers/${b.dataset.res}/record-result`, { json: { total_price: r.querySelector('#rt').value } }); toast('Ergebnis übernommen'); reloadProject(); }); };
+    r.querySelector('form').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { clearErrors(); const ev = await evidencePayload(p.id, 'negotiation', r, 'rt-e'); await api(`/projects/${p.id}/offers/${b.dataset.res}/record-result`, { json: { total_price: r.querySelector('#rt').value, ...ev } }); toast('Ergebnis übernommen'); reloadProject(); }); };
   });
   box.querySelectorAll('[data-award]').forEach(b => b.onclick = () => {
     const dlg = document.getElementById('dlg');
@@ -974,18 +993,25 @@ async function viewSavings(qs) {
       <div class="kpi"><div class="l">Davon realisiert</div>${t.realized ? `<div class="v">${money(t.realized)}</div>` : '<div class="v na">noch nicht ermittelt</div>'}<div class="s">nach Abrechnung</div></div>
       <div class="kpi"><div class="l">Gebühren${s.fee_pct ? ' (' + esc(s.fee_pct) + ' %)' : ''}</div>${t.fee ? `<div class="v">${money(t.fee)}</div>` : `<div class="v na">${s.fee_pct ? 'noch nicht ermittelt' : 'kein Satz vereinbart'}</div>`}<div class="s">${t.net ? 'Nettoeffekt ' + money(t.net) : 'Nettoeffekt bei vollständigen Daten'}</div></div>
     </div>
-    <div class="card"><div class="card-h"><h2>Je Vorhaben</h2></div>
+    <div class="card"><div class="card-h"><h2>Je Vorhaben</h2>${s.rows.length ? '<button class="btn sm" id="csv">Als CSV exportieren</button>' : ''}</div>
       ${s.rows.length ? `<table class="resp"><thead><tr><th>Vorhaben</th><th>Ausgangsbasis</th><th class="num">Potenzial</th><th class="num">Vereinbart</th><th class="num">Realisiert</th><th class="num">Gebühr</th><th class="num">Netto</th></tr></thead><tbody>
         ${s.rows.map(r => `<tr><td class="first"><a class="rowlink" href="/vorhaben/${r.project_id}">${esc(r.title)}</a><div class="dim">${esc(r.phase_label || '')} · ${dateDe(r.period)}</div></td>
           <td data-l="Ausgangsbasis">${r.baseline ? money(r.baseline, r.currency) + `<div class="dim">${esc(r.baseline_label || '')}</div>` : NA}</td>
           <td data-l="Potenzial" class="num">${r.potential ? money(r.potential, r.currency) : '<span class="na">—</span>'}</td>
-          <td data-l="Vereinbart" class="num">${money(r.agreed, r.currency)}</td>
-          <td data-l="Realisiert" class="num">${r.realized != null ? money(r.realized, r.currency) : (r.agreed != null ? `<a href="/vorhaben/${r.project_id}" class="dim">Betrag erfassen</a>` : NA)}</td>
+          <td data-l="Vereinbart" class="num">${money(r.agreed, r.currency)}${r.agreed != null ? '<div>' + evidenceTag(r.agreed_evidence, r.agreed_evidence_label) + '</div>' : ''}</td>
+          <td data-l="Realisiert" class="num">${r.realized != null ? money(r.realized, r.currency) + '<div>' + evidenceTag(r.realized_evidence, r.realized_evidence_label) + '</div>' : (r.agreed != null ? `<a href="/vorhaben/${r.project_id}" class="dim">Betrag erfassen</a>` : NA)}</td>
           <td data-l="Gebühr" class="num">${r.fee != null ? money(r.fee, r.currency) + (r.fee_provisional ? '<div class="dim">vorläufig</div>' : '') : NA}</td>
           <td data-l="Netto" class="num">${money(r.net, r.currency)}</td></tr>`).join('')}</tbody></table>`
         : `<div class="empty">Noch keine Ergebnisse. Sobald Angebote vorliegen und Sie entscheiden, erscheint hier, was Sie sparen.<br><a class="btn" href="/vorhaben">Zu meinen Vorhaben</a></div>`}</div>
     <div class="card"><div class="card-b"><h3>So rechnen wir</h3><ul style="margin:0;padding-left:18px">${Object.values(s.definitions).map(x => `<li class="dim" style="margin-bottom:4px">${esc(x)}</li>`).join('')}
-      <li class="dim">Fehlende Angaben werden als „noch nicht ermittelt“ ausgewiesen, nie als 0. Jedes Vorhaben zählt je Kategorie genau einmal.</li></ul></div></div>`;
+      <li class="dim">Fehlende Angaben werden als „noch nicht ermittelt“ ausgewiesen, nie als 0. Jedes Vorhaben zählt je Kategorie genau einmal.</li>
+      <li class="dim">Nachweis: „Beleg“ = Dokument im Data Center, „manuell“ = ohne Beleg mit Begründung erfasst, „ohne Nachweis“ = vor Einführung der Nachweispflicht erfasst.</li></ul></div></div>`;
+  if (document.getElementById('csv')) document.getElementById('csv').onclick = e => busy(e.target, async () => {
+    const res = await fetch('/api/v1/projects/savings.csv' + (year ? '?year=' + year : ''), { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) throw new ApiError(res.status, 'Export fehlgeschlagen.');
+    const url = URL.createObjectURL(await res.blob()), a = document.createElement('a');
+    a.href = url; a.download = `negotiatex-einsparungen-${year || 'alle'}.csv`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
   document.getElementById('yr').onchange = e => go('/einsparungen' + (e.target.value ? '?jahr=' + e.target.value : ''), true);
   focusMain();
 }

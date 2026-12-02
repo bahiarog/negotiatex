@@ -91,6 +91,8 @@ class Project(Base):
     invoiced_amount = Column(Numeric(18, 2), nullable=True)
     invoiced_at = Column(DateTime, nullable=True)
     invoiced_by = Column(String(100), nullable=True)
+    # NX-036: Nachweis des abgerechneten Betrags {"kind": "document"|"manual", ...} (services/savings_evidence.py)
+    invoice_evidence_json = Column(JSON, nullable=True)
     archived_at = Column(DateTime, nullable=True)
 
     # Angebots-Check: Preis des vorliegenden Angebots (Anbieter bleibt anonym) und Sofort-Ergebnis

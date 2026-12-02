@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models_contracts import RFQ, RFQOffer
 from models_negotiation import NegotiationStrategy
 from models_v2 import Tenant
+from services.savings_evidence import label as evidence_label, offer_evidence, project_invoice_evidence
 
 Q = Decimal("0.01")
 
@@ -127,6 +128,9 @@ async def compute_result(db: AsyncSession, p, tenant: Optional[Tenant] = None) -
     fee = (fee_basis * fee_pct / Decimal("100")).quantize(Q) if (fee_pct is not None and fee_basis is not None) else None
     net = (fee_basis - fee) if (fee is not None and fee_basis is not None) else None
 
+    agreed_ev = offer_evidence(awarded) if agreed is not None else None
+    realized_ev = project_invoice_evidence(p) if realized is not None else None
+
     if realized is not None:
         state, state_label = "realized", "realisiert"
     elif agreed is not None:
@@ -147,4 +151,8 @@ async def compute_result(db: AsyncSession, p, tenant: Optional[Tenant] = None) -
         "fee_pct": str(fee_pct) if fee_pct is not None else None, "fee": _money(fee),
         "fee_provisional": fee is not None and realized is None,
         "net": _money(net),
+        # NX-036: Nachweis je Wert (document | manual | none)
+        "agreed_evidence": agreed_ev.get("kind") if agreed_ev else None, "agreed_evidence_label": evidence_label(agreed_ev),
+        "realized_evidence": realized_ev.get("kind") if realized_ev else None,
+        "realized_evidence_label": evidence_label(realized_ev),
     }

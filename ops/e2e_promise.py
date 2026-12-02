@@ -317,11 +317,21 @@ async def run(ctx):
         # Inhaber mit Einkaufsrolle (darf grundsaetzlich loeschen) versucht es mit Grund -> Aufbewahrungspflicht verweigert
         r = await cl.request("DELETE", f"/api/v1/mdc/documents/{doc_id}", headers=he, json={"reason": "E2E-Loeschversuch"})
         check("Belege", "Loeschen eines Belegs nach Zuschlag verweigert", r.status_code == 409, f"{r.status_code} {r.text[:80]}")
-        await call("POST", f"/projects/{pid}/invoice", hk, json={"amount": "9500"})
+        r = await cl.post(f"/api/v1/projects/{pid}/invoice", headers=hk, json={"amount": "9500"})
+        check("Savings", "Abrechnung ohne Beleg und ohne Begruendung abgelehnt", r.status_code == 422, str(r.status_code))
+        await call("POST", f"/projects/{pid}/invoice", hk, json={"amount": "9500", "manual_reason": "E2E: Rechnung liegt nur in Papierform vor"})
         d = await call("GET", f"/projects/{pid}", he)
         res_ = d.get("result") or {}
         check("Savings", "Ausgangsbasis = Erstangebot (10.000)", dec(res_.get("baseline")) == Decimal("10000"), res_.get("baseline"))
         check("Savings", "Realisierte Einsparung berechnet (500)", dec(res_.get("realized")) == Decimal("500"), res_.get("realized"))
+        check("Savings", "Ohne Beleg erfasster Betrag als 'manuell' gekennzeichnet, Angebotspreis als 'Beleg'",
+              res_.get("realized_evidence") == "manual" and res_.get("agreed_evidence") == "document",
+              f"{res_.get('agreed_evidence')}/{res_.get('realized_evidence')}")
+        r = await cl.get("/api/v1/projects/savings.csv", headers=hk)
+        csv_text = r.content.decode("utf-8-sig", errors="replace") if r.status_code == 200 else ""
+        row = next((ln for ln in csv_text.splitlines() if f"E2E Imagefilm {STAMP}" in ln), "")
+        check("Savings", "CSV-Export mit Betraegen und Nachweis", ";500,00;" in row and "manuell: E2E" in row
+              and "Beleg" in row, row[:160])
 
         # ---- 5. Pruefpfad und Mandantentrennung ------------------------------------------------------------
         kinds = [e["kind"] for e in d.get("events") or []]
@@ -409,7 +419,7 @@ async def run(ctx):
               f"{len(SENT)} Mails abgefangen, {len(AI_CALLS)} KI-Attrappen, {len(SMTP_ATTEMPTS)} SMTP-Versuche")
 
 
-EXPECTED_CHECKS = 40 # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
+EXPECTED_CHECKS = 43 # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
 
 
 async def main():
