@@ -58,9 +58,16 @@ Abgleich des Versprechens „kauft ein, prüft AGB und Konditionen, verhandelt, 
 | NX-033 | Unveränderlichkeit: kein UPDATE/DELETE auf Freigaben und Zeitstrahl für die App-Rolle, Ablehnungen mit Akteur, Aufbewahrungssperre der Belege ab Zuschlag, Dubletten verknüpfen statt umhängen | erledigt (deployt b9de08b, Migration + Trockenlauf 24.11.2026) | M | mittel |
 | NX-034 | AGB-Prüfung belastbar: alle Anhänge, sichtbarer Status „nicht geprüft“ bei Fehlschlag/Kürzung, Knopf „erneut prüfen“ | erledigt (deployt b9de08b, 24.11.2026) | M | mittel |
 | NX-035 | Stammdaten nach Zuschlag in den Lieferantenstamm übernehmen; Bankdaten-Prüfung im Vier-Augen-Prinzip mit Protokoll | freigegeben (Rafael, 24.11.2026) | M | mittel |
-| NX-036 | Belegte Einsparungen: Verhandlungsergebnis und Rechnungsbetrag nur mit Beleg oder als „manuell“ gekennzeichnet; CSV-Export | freigegeben (Rafael, 24.11.2026) | M | niedrig |
+| NX-036 | Belegte Einsparungen: Verhandlungsergebnis und Rechnungsbetrag nur mit Beleg oder als „manuell“ gekennzeichnet; CSV-Export | QA-Freigabe 02.12.2026 (dbc8e87), Deploy offen | M | niedrig |
 | NX-037 | End-to-End-Abnahmetest je Versprechensteil (Mail-Stub, zweiter Mandant als Gegenprobe, Rollback), täglich | erledigt (deployt f9b2fdb, Cron 05:45 UTC, 25.11.2026: 34/34) | M | niedrig |
 | NX-038 | Folgepunkte NX-037: Preis im Verhandlungsentwurf als „8500.0000“ statt „8.500,00 €“ formatiert; Gegenproben des Durchgangstests mit Positivkontrolle (A sieht, B nicht); deploy.py baut das Backend auch bei reinen ops/-Aenderungen neu | vorgeschlagen | S | niedrig |
+
+## Vorschläge Produkt-Agent (erster Lauf 02.12.2026, von Hand geprüft)
+
+| ID | Thema | Status | Aufwand | Risiko |
+|---|---|---|---|---|
+| NX-100 | Anmeldung absichern: Rate-Limit für Login, Registrierung und Passwort-Reset (Limiter angelegt, aber an keiner Route aktiv, `app/main.py:24`); Passwort-Hash mit eigenem Salt je Nutzer statt `SECRET_KEY` als Salt (`app/routers/auth.py:63`, Umstellung beim nächsten Login); Token-Laufzeit 30 Tage prüfen; CORS `*` einschränken; Bot-Schutz Turnstile ist vorgesehen, aber nicht konfiguriert. `SECRET_KEY` ist auf dem Server gesetzt (geprüft 02.12.2026), der Fallback greift nicht. | vorgeschlagen | M | mittel |
+| NX-101 | Startseite nur mit belegbaren Aussagen: „verhandelt eigenständig – vollautomatisch“ widerspricht der Freigabepflicht (`landing/index.html:199`); „tausende Beschaffungsvorgänge“, „20 % Ø Kostensenkung“ und Benchmarkwerte unbelegt (`:205`, `:309`); feste Erfolgsanteile 15–25 % (`:275`, `:425-426`), obwohl die Preise offen sind. Vor der Kundenakquise klären (Irreführung, UWG §5). | vorgeschlagen | S | hoch (vor Akquise) |
 
 ## Fahrplan (Analyse 17.10.2026)
 

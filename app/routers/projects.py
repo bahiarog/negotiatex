@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import desc, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,6 +54,8 @@ from routers.auth import User
 from services.project_results import compute_result, offer_total
 from services import operating_mode
 from services.projects import add_event, notify_team
+from services.savings_evidence import (build_evidence, evidence_document_ids, label as evidence_label, project_scope,
+                                      savings_csv)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -649,7 +651,8 @@ async def savings(year: Optional[int] = None, access: Access = Depends(get_acces
         if year and (not ref or ref.year != year):
             continue
         rows.append({"project_id": str(p.id), "title": p.title, "status": _v(p.status),
-                     "phase_label": PHASE_LABEL.get(_v(p.status)), "period": ref.isoformat() if ref else None, **r})
+                     "phase_label": PHASE_LABEL.get(_v(p.status)), "period": ref.isoformat() if ref else None,
+                     "supplier": await _awarded_supplier(db, p), **r})
         for k in totals:
             if r.get(k) is not None:
                 totals[k] = (totals[k] or Decimal("0")) + Decimal(r[k])
@@ -662,6 +665,23 @@ async def savings(year: Optional[int] = None, access: Access = Depends(get_acces
                 "realized": "Realisiert: Ausgangsbasis minus tatsächlich abgerechneter Betrag (Teilmenge von „vereinbart“).",
                 "fee": "Gebühr: vereinbarter Satz auf die realisierte (vorläufig: vereinbarte) Einsparung.",
             }}
+
+
+async def _awarded_supplier(db: AsyncSession, p: Project) -> Optional[str]:
+    if not p.awarded_offer_id:
+        return None
+    return (await db.execute(select(SupplierCandidate.company_name).join(RFQOffer, RFQOffer.supplier_candidate_id == SupplierCandidate.id)
+                             .where(RFQOffer.id == p.awarded_offer_id))).scalar_one_or_none()
+
+
+@router.get("/savings.csv")
+async def savings_export(year: Optional[int] = None, access: Access = Depends(get_access), db: AsyncSession = Depends(get_db)):
+    """NX-036: Einsparungen als CSV (Semikolon, Dezimalkomma, UTF-8) -- dieselben Zeilen und Regeln wie /savings,
+    je Wert mit Nachweis (Beleg / manuell / ohne Nachweis)."""
+    data = await savings(year=year, access=access, db=db)
+    name = f"negotiatex-einsparungen-{year or 'alle'}-{datetime.utcnow():%Y%m%d}.csv"
+    return Response(content=savings_csv(data["rows"]), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ---------------------------------------------------------------------------
@@ -962,6 +982,10 @@ def _attachment_ids(o) -> list:
     return out
 
 
+async def _project_document_ids(db: AsyncSession, p: Project) -> set:
+    return {uuid.UUID(d["id"]) for d in await _documents(db, p)}
+
+
 async def _documents(db: AsyncSession, p: Project) -> list[dict]:
     ids, labels = [], {}
     for did, label in ((p.briefing_document_id, "Briefing"), (p.offer_document_id, "Ihr vorhandenes Angebot")):
@@ -984,6 +1008,15 @@ async def _documents(db: AsyncSession, p: Project) -> list[dict]:
                 if did not in labels:
                     ids.append(did)
                     labels[did] = f"Anhang zum Angebot {cand_names.get(o.supplier_candidate_id, '')}"
+        for o in offers:  # NX-036: Belege fuer Verhandlungsergebnisse
+            for did in evidence_document_ids([o], None):
+                if did not in labels:
+                    ids.append(did)
+                    labels[did] = f"Beleg Verhandlungsergebnis {cand_names.get(o.supplier_candidate_id, '')}"
+    for did in evidence_document_ids([], p):  # NX-036: Rechnung
+        if did not in labels:
+            ids.append(did)
+            labels[did] = "Beleg Abrechnung"
     out = []
     for did in ids:
         d = (await db.execute(select(MDCDocument).where(MDCDocument.id == did))).scalar_one_or_none()
@@ -1388,9 +1421,43 @@ async def next_round(project_id: str, offer_id: str, access: Access = Depends(ge
     return await draft_action(case_id=case_id, user=access.user, membership=access.membership, db=db)
 
 
+@router.post("/{project_id}/evidence")
+async def upload_evidence(project_id: str, kind: str = Form(...), file: UploadFile = File(...),
+                          access: Access = Depends(get_access), db: AsyncSession = Depends(get_db)):
+    """NX-036: Beleg fuer ein Verhandlungsergebnis (z. B. Bestaetigung des Anbieters) oder fuer den abgerechneten
+    Betrag (Rechnung) ins Data Center legen. Gilt erst, wenn er beim Erfassen des Werts angegeben wird."""
+    from models_mdc import MDCDocumentType
+    from services.offer_intake import store_offer_file
+    _require_operator(access)
+    p = await _get_project(project_id, access, db)
+    if kind not in ("negotiation", "invoice"):
+        raise field_error("kind", "Unbekannte Art des Belegs.")
+    if _v(p.status) in ("briefing", "cancelled"):
+        raise HTTPException(400, "In diesem Status können keine Belege erfasst werden.")
+    data = await _read_upload(file, "evidence_file")
+    try:
+        doc, _ver, _text = await store_offer_file(
+            db, p.tenant_id, file.filename or "beleg.pdf", data, None, actor=str(access.user.id), source="kunde:beleg",
+            document_type=MDCDocumentType.invoice if kind == "invoice" else MDCDocumentType.other,
+            usage_purpose="Beleg Abrechnung" if kind == "invoice" else "Beleg Verhandlungsergebnis")
+    except ValueError as e:
+        raise field_error("evidence_file", str(e))
+    if doc.rights_revoked_at:
+        raise field_error("evidence_file", "Diese Datei ist im Data Center gesperrt und kann nicht als Beleg dienen.")
+    if doc.usage_scope is None:
+        doc.usage_scope = project_scope(p.id)  # Bindung an dieses Vorhaben (siehe build_evidence)
+    elif doc.usage_scope != project_scope(p.id) and doc.id not in await _project_document_ids(db, p):
+        raise field_error("evidence_file", "Diese Datei ist im Data Center bereits einem anderen Vorgang "
+                                           "zugeordnet und kann hier nicht als Beleg dienen.")
+    await db.commit()
+    return {"document_id": str(doc.id), "file_name": file.filename}
+
+
 class NegotiatedResult(BaseModel):
     total_price: str
     note: Optional[str] = None
+    document_id: Optional[str] = None     # NX-036: Beleg (Data Center) ...
+    manual_reason: Optional[str] = None   # ... oder Begruendung, dann "manuell"
 
 
 @router.post("/{project_id}/offers/{offer_id}/record-result")
@@ -1405,6 +1472,8 @@ async def record_result(project_id: str, offer_id: str, payload: NegotiatedResul
     total = _dec(payload.total_price, "total_price")
     if total is None or total <= 0:
         raise field_error("total_price", "Bitte den verhandelten Gesamtpreis angeben.")
+    evidence = await build_evidence(db, p.tenant_id, str(access.user.id), payload.document_id, payload.manual_reason,
+                                    p.id, await _project_document_ids(db, p))
     old_total = offer_total(offer, p.quantity)
     qty = offer.quantity if offer.quantity is not None else (p.quantity if p.quantity is not None else Decimal("1"))
     extra = Decimal(offer.freight_cost or 0) + Decimal(offer.other_costs or 0)
@@ -1415,7 +1484,7 @@ async def record_result(project_id: str, offer_id: str, payload: NegotiatedResul
         payment_terms=offer.payment_terms, offer_validity_until=offer.offer_validity_until, scope_note=offer.scope_note,
         spec_confirmed=offer.spec_confirmed, comparability_flag=offer.comparability_flag,
         comparability_note=offer.comparability_note, raw_extracted_json={
-            "source": "verhandlungsergebnis", "note": payload.note,  # Mengenbeleg (NX-001) bleibt erhalten
+            "source": "verhandlungsergebnis", "note": payload.note, "evidence": evidence,  # Mengenbeleg (NX-001) bleibt erhalten
             **{k: v for k, v in (offer.raw_extracted_json or {}).items() if k in ("lump_sum_quantity", "lump_sum_quote")}},
         created_by=str(access.user.id),
     )
@@ -1426,8 +1495,9 @@ async def record_result(project_id: str, offer_id: str, payload: NegotiatedResul
         p.negotiations_json = {**p.negotiations_json, str(new.id): p.negotiations_json[str(offer.id)]}
     cand = (await db.execute(select(SupplierCandidate).where(SupplierCandidate.id == offer.supplier_candidate_id))).scalar_one()
     diff = (old_total - total) if old_total is not None else None
+    ev_text = "Nachweis: " + evidence_label(evidence)
     await add_event(db, p, "negotiation_result", f"Verhandlungsergebnis {cand.company_name}: {total} {offer.currency}",
-                    f"{diff} {offer.currency} unter dem bisherigen Angebot." if diff is not None and diff > 0 else None,
+                    (f"{diff} {offer.currency} unter dem bisherigen Angebot. " if diff is not None and diff > 0 else "") + ev_text,
                     milestone=True, actor=str(access.user.id))
     await db.commit()
     return {"offer_id": str(new.id), "version": new.version}
@@ -1510,6 +1580,7 @@ async def _hold_project_documents(db: AsyncSession, p: Project, uid: str) -> int
         offers += (await db.execute(select(RFQOffer).where(RFQOffer.rfq_id == rfq.id))).scalars().all()
     ids |= {d.id for d in (await documents_for_offers(db, offers)).values()}
     ids |= {did for o in offers for did in _attachment_ids(o)}  # Anhaenge wie AGB (NX-034)
+    ids |= evidence_document_ids(offers, p)  # Belege fuer Verhandlungsergebnis und Abrechnung (NX-036)
     reason = f"Beleg des beauftragten Vorhabens „{(p.title or '')[:120]}“ (Aufbewahrungspflicht)"
     held = 0
     for did in ids:
@@ -1524,6 +1595,8 @@ async def _hold_project_documents(db: AsyncSession, p: Project, uid: str) -> int
 
 class InvoicePayload(BaseModel):
     amount: str
+    document_id: Optional[str] = None     # NX-036: Rechnung als Beleg ...
+    manual_reason: Optional[str] = None   # ... oder Begruendung, dann "manuell"
 
 
 @router.post("/{project_id}/invoice")
@@ -1537,8 +1610,14 @@ async def record_invoice(project_id: str, payload: InvoicePayload, access: Acces
     amount = _dec(payload.amount, "amount")
     if not amount:
         raise field_error("amount", "Bitte den abgerechneten Nettobetrag angeben.")
+    evidence = await build_evidence(db, p.tenant_id, str(access.user.id), payload.document_id, payload.manual_reason,
+                                    p.id, await _project_document_ids(db, p))
     p.invoiced_amount, p.invoiced_at, p.invoiced_by = amount, datetime.utcnow(), str(access.user.id)
-    await add_event(db, p, "invoiced", f"Abgerechneter Betrag erfasst: {amount} {p.currency}", actor=str(access.user.id))
+    p.invoice_evidence_json = evidence
+    if evidence["kind"] == "document":  # Rechnung nach dem Zuschlag ebenfalls unter Aufbewahrungspflicht (NX-033)
+        await _hold_project_documents(db, p, str(access.user.id))
+    await add_event(db, p, "invoiced", f"Abgerechneter Betrag erfasst: {amount} {p.currency}",
+                    "Nachweis: " + evidence_label(evidence), actor=str(access.user.id))
     await db.commit()
     return await _fresh(db, p)
 
