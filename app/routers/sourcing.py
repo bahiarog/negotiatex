@@ -50,6 +50,7 @@ from models_sourcing import (
     CandidateOnboardingInvite, CandidateOnboardingInviteStatus,
 )
 from models_contracts import RFQ, RFQInvitation, RFQAction, RFQActionStatus
+from services import operating_mode
 from services.email_sender import send_negotiation_email
 from services.sourcing_classifier import classify_outreach_reply, detect_redline, detect_signature_claim, assess_nda_necessity
 
@@ -276,14 +277,14 @@ async def _check_campaign_limits(req: SourcingRequest, db: AsyncSession, about_t
     return None
 
 
-FIRST_CONTACT_TEMPLATE_SUBJECT = "[TEST – ]Anfrage zu {bedarf} / {vorgangs_id}"
+FIRST_CONTACT_TEMPLATE_SUBJECT = "{prefix}Anfrage zu {bedarf} / {vorgangs_id}"
 FIRST_CONTACT_TEMPLATE_BODY = (
     "Guten Tag,\n\nwir koordinieren fuer den Auftraggeber eine Beschaffungsanfrage ueber {bedarf}. "
     "Koennen Sie grundsaetzlich die angefragte Leistung/Produktart liefern? Bitte teilen Sie uns mit, "
     "ob Sie Interesse an einer Angebotsabgabe haben und wer dafuer Ihr zustaendiger Kontakt ist. Nach "
     "Ihrer Rueckmeldung stellen wir Ihnen die freigegebenen Unterlagen bereit.\n\n"
     "Diese Anfrage ist keine Bestellung.\n\nFreundliche Gruesse,\nNegotiateX – KI-gestuetzte "
-    "Beschaffungskoordination.\nTestlauf."
+    "Beschaffungskoordination.{testnote}"
 )
 
 STAMMBLATT_TEMPLATE_SUBJECT = "[TEST – ]Stammdaten und NDA zu {bedarf} / {vorgangs_id}"
@@ -568,8 +569,11 @@ async def draft_outreach(
         raise HTTPException(409, limit_problem)
 
     vorgangs_id = str(cand.id)[:8]
-    subject = FIRST_CONTACT_TEMPLATE_SUBJECT.format(bedarf=req.bedarf_text[:60], vorgangs_id=vorgangs_id)
-    body = FIRST_CONTACT_TEMPLATE_BODY.format(bedarf=req.bedarf_text)
+    live = await operating_mode.is_live(db, membership.tenant_id, sourcing_request_id=req.id)
+    subject = FIRST_CONTACT_TEMPLATE_SUBJECT.format(prefix=operating_mode.prefix(live), bedarf=req.bedarf_text[:60],
+                                                    vorgangs_id=vorgangs_id)
+    body = FIRST_CONTACT_TEMPLATE_BODY.format(bedarf=req.bedarf_text,
+                                              testnote="" if live else "\n" + operating_mode.TEST_NOTE)
 
     action = OutreachAction(
         tenant_id=membership.tenant_id, supplier_candidate_id=cand.id, kind="first_contact",
@@ -621,6 +625,8 @@ async def approve_outreach(
     if recomputed != action.payload_hash:
         raise HTTPException(400, "Freigabe ungueltig: Inhalt wurde nach Freigabe veraendert (Hash-Mismatch). Versand verweigert.")
 
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
+                                             sourcing_request_id=cand.sourcing_request_id)
     send_result = send_negotiation_email(to_email=action.recipient_email, subject=action.rendered_subject,
                                           body=action.rendered_body, from_name="NegotiateX.ai")
     if not send_result.get("sent"):
@@ -734,6 +740,7 @@ async def _auto_prepare_after_interest(db: AsyncSession, cand: SupplierCandidate
     if not req or not cand.contact_email:
         return
     vorgangs_id = str(cand.id)[:8]
+    live = await operating_mode.is_live(db, tenant_id, sourcing_request_id=req.id)
 
     # 1) Stammdaten-Selbstauskunftslink (einmalig pro Kandidat).
     existing_invite = await db.execute(select(CandidateOnboardingInvite).where(CandidateOnboardingInvite.supplier_candidate_id == cand.id))
@@ -745,8 +752,8 @@ async def _auto_prepare_after_interest(db: AsyncSession, cand: SupplierCandidate
         db.add(OutreachAction(
             tenant_id=tenant_id, supplier_candidate_id=cand.id, kind="stammdaten_invite",
             recipient_email=cand.contact_email,
-            rendered_subject=STAMMDATEN_INVITE_SUBJECT_TMPL.format(vorgangs_id=vorgangs_id),
-            rendered_body=STAMMDATEN_INVITE_BODY_TMPL.format(link=link, testnote="Testlauf, keine Beauftragung."),
+            rendered_subject=operating_mode.prefix(live) + STAMMDATEN_INVITE_SUBJECT_TMPL.format(vorgangs_id=vorgangs_id),
+            rendered_body=STAMMDATEN_INVITE_BODY_TMPL.format(link=link, testnote=operating_mode.note(live)).rstrip(),
             status=OutreachActionStatus.draft, created_by="system",
         ))
 
@@ -775,7 +782,7 @@ async def _auto_prepare_after_interest(db: AsyncSession, cand: SupplierCandidate
             spec_parts.append(f"Muss-Kriterien: {req.must_criteria_json}")
         rfq = RFQ(
             tenant_id=tenant_id, sourcing_request_id=req.id, spec_text="\n".join(spec_parts),
-            currency=req.currency, deadline=datetime.utcnow() + timedelta(days=3), test_mode=True,
+            currency=req.currency, deadline=datetime.utcnow() + timedelta(days=3), test_mode=not live,
             created_by="system",
         )
         db.add(rfq)
@@ -818,11 +825,12 @@ async def _draft_rfq_invite(db: AsyncSession, cand: SupplierCandidate, req: Sour
     if rfq.deadline < datetime.utcnow() + timedelta(days=1):
         rfq.deadline = datetime.utcnow() + timedelta(days=3)
     db.add(RFQInvitation(tenant_id=tenant_id, rfq_id=rfq.id, supplier_candidate_id=cand.id))
-    subject = RFQ_BRIEFING_SUBJECT_TMPL.format(prefix="[TEST – ]", bedarf=req.title[:60], vorgangs_id=str(cand.id)[:8])
+    live = await operating_mode.is_live(db, tenant_id, sourcing_request_id=req.id)
+    subject = RFQ_BRIEFING_SUBJECT_TMPL.format(prefix=operating_mode.prefix(live), bedarf=req.title[:60], vorgangs_id=str(cand.id)[:8])
     body = RFQ_BRIEFING_BODY_TMPL.format(
         bedarf=req.bedarf_text, spec=rfq.spec_text, frist=rfq.deadline.strftime("%d.%m.%Y"),
-        nda_note="", testnote="Testlauf, keine Beauftragung.",
-    )
+        nda_note="", testnote=operating_mode.note(live),
+    ).rstrip()
     db.add(RFQAction(
         tenant_id=tenant_id, rfq_id=rfq.id, supplier_candidate_id=cand.id, kind="invite",
         recipient_email=cand.contact_email, rendered_subject=subject, rendered_body=body,
@@ -1326,7 +1334,8 @@ async def approve_send_nda(
     if not cand.contact_email:
         raise HTTPException(400, "Kandidat hat keine contact_email hinterlegt.")
 
-    subject = f"[TEST] NDA-Entwurf zur Pruefung -- {nda.party_b_name} / {str(cand.id)[:8]}"
+    live = await operating_mode.is_live(db, membership.tenant_id, sourcing_request_id=cand.sourcing_request_id)
+    subject = f"{'' if live else '[TEST] '}NDA-Entwurf zur Pruefung -- {nda.party_b_name} / {str(cand.id)[:8]}"
     send_result = send_negotiation_email(to_email=cand.contact_email, subject=subject, body=nda.draft_text, from_name="NegotiateX.ai")
     if not send_result.get("sent"):
         raise HTTPException(502, f"Versand fehlgeschlagen: {send_result.get('message')}")

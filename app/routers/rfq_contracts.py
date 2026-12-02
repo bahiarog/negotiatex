@@ -51,6 +51,7 @@ from models_contracts import (
     ContractAction, ContractActionStatus, ContractApproval, ContractEvent,
 )
 from routers.cases import _transition as _case_transition
+from services import operating_mode
 from services.email_sender import send_negotiation_email
 from services.rfq_classifier import extract_offer_fields, compute_offer_comparison
 from services.contract_diff import detect_redline, classify_clause_changes
@@ -192,7 +193,7 @@ class RFQCreate(BaseModel):
     expected_unit: Optional[str] = None
     currency: str = "EUR"
     deadline: datetime
-    test_mode: bool = True
+    test_mode: bool = True  # NX-030: wird ignoriert; der Betrieb folgt dem Mandanten (services/operating_mode.py)
 
 
 RFQ_INVITE_SUBJECT_TMPL = "{prefix}Angebotsanfrage {vorgang}"
@@ -255,7 +256,8 @@ async def create_rfq(payload: RFQCreate, user=Depends(get_current_user), members
     rfq = RFQ(
         tenant_id=membership.tenant_id, sourcing_request_id=req.id, spec_text=payload.spec_text,
         expected_quantity=payload.expected_quantity, expected_unit=payload.expected_unit,
-        currency=payload.currency, deadline=payload.deadline, test_mode=payload.test_mode,
+        currency=payload.currency, deadline=payload.deadline,
+        test_mode=not await operating_mode.is_live(db, membership.tenant_id, sourcing_request_id=req.id),
         created_by=str(user.id),
     )
     db.add(rfq)
@@ -293,11 +295,12 @@ async def invite_candidate(rfq_id: str, payload: InvitePayload, user=Depends(get
     vorgang = str(rfq.id)[:8]
     # Kandidaten-Token am Ende: stabile Zuordnung der Antwort, auch wenn der
     # Mailclient die Antwort-Header nicht mitschickt (siehe email_poller).
-    subject = RFQ_INVITE_SUBJECT_TMPL.format(prefix="[TEST – ]" if rfq.test_mode else "", vorgang=vorgang) + f" / {str(cand.id)[:8]}"
+    live = await operating_mode.is_live(db, membership.tenant_id, sourcing_request_id=rfq.sourcing_request_id)
+    subject = RFQ_INVITE_SUBJECT_TMPL.format(prefix=operating_mode.prefix(live), vorgang=vorgang) + f" / {str(cand.id)[:8]}"
     body = RFQ_INVITE_BODY_TMPL.format(
         frist=rfq.deadline.strftime("%d.%m.%Y"), bedarf=req.bedarf_text, spec=rfq.spec_text,
-        testnote="Testlauf, keine Beauftragung." if rfq.test_mode else "",
-    )
+        testnote=operating_mode.note(live),
+    ).rstrip()
 
     guard_problems = await _check_cross_bidder_confidentiality(db, rfq.id, membership.tenant_id, cand.id, body)
     if guard_problems:
@@ -340,7 +343,10 @@ async def compose_rfq_message(rfq_id: str, candidate_id: str, payload: ComposePa
 
     action = RFQAction(
         tenant_id=membership.tenant_id, rfq_id=rfq.id, supplier_candidate_id=cand.id, kind=payload.kind,
-        recipient_email=cand.contact_email, rendered_subject=payload.subject, rendered_body=payload.body,
+        recipient_email=cand.contact_email,
+        rendered_subject=operating_mode.mark_subject(payload.subject, await operating_mode.is_live(
+            db, membership.tenant_id, sourcing_request_id=rfq.sourcing_request_id)),
+        rendered_body=payload.body,
         status=RFQActionStatus.draft, created_by=str(user.id),
     )
     db.add(action)
@@ -383,6 +389,8 @@ async def approve_rfq_action(rfq_id: str, action_id: str, user=Depends(get_curre
     if recomputed != action.payload_hash:
         raise HTTPException(400, "Freigabe ungueltig: Inhalt wurde nach Freigabe veraendert (Hash-Mismatch). Versand verweigert.")
 
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, action.rendered_subject, action.rendered_body,
+                                             sourcing_request_id=rfq.sourcing_request_id)
     send_result = send_negotiation_email(to_email=action.recipient_email, subject=action.rendered_subject,
                                           body=action.rendered_body, from_name="NegotiateX.ai")
     if not send_result.get("sent"):
@@ -516,7 +524,9 @@ async def submit_offer(rfq_id: str, payload: OfferCreate, user=Depends(get_curre
     db.add(RFQAction(
         tenant_id=membership.tenant_id, rfq_id=rfq.id, supplier_candidate_id=cand.id, kind="receipt_confirmation",
         recipient_email=cand.contact_email or "unbekannt@example.invalid",
-        rendered_subject=f"Eingangsbestaetigung Angebot {str(rfq.id)[:8]}", rendered_body=confirm_body,
+        rendered_subject=operating_mode.mark_subject(f"Eingangsbestaetigung Angebot {str(rfq.id)[:8]}", await operating_mode.is_live(
+            db, membership.tenant_id, sourcing_request_id=rfq.sourcing_request_id)),
+        rendered_body=confirm_body,
         status=RFQActionStatus.draft, created_by=str(user.id),
     ))
     await db.commit()
@@ -1055,7 +1065,8 @@ async def draft_contract_send(contract_id: str, payload: ContractActionDraft, us
     if c.status not in (ContractStatus.draft, ContractStatus.commercial_review_required, ContractStatus.legal_review_required):
         raise HTTPException(400, f"Vertrag im Status '{c.status.value}' -- kein neuer Versand-Entwurf noetig/zulaessig.")
 
-    subject = payload.subject or f"Vertragsentwurf (Version {c.version})"
+    subject = operating_mode.mark_subject(payload.subject or f"Vertragsentwurf (Version {c.version})",
+                                          await operating_mode.is_live(db, membership.tenant_id))
     action = ContractAction(
         tenant_id=membership.tenant_id, contract_id=c.id, kind="send_draft",
         recipient_email=payload.recipient_email, rendered_subject=subject, rendered_body=c.body_text,
@@ -1087,7 +1098,8 @@ async def propose_clause(contract_id: str, payload: ClauseProposal, user=Depends
     action = ContractAction(
         tenant_id=membership.tenant_id, contract_id=c.id, kind="propose_clause",
         clause_category=payload.clause_category, proposed_clause_text=payload.proposed_text,
-        recipient_email=payload.recipient_email, rendered_subject=payload.message_subject,
+        recipient_email=payload.recipient_email,
+        rendered_subject=operating_mode.mark_subject(payload.message_subject, await operating_mode.is_live(db, membership.tenant_id)),
         rendered_body=payload.message_body, status=ContractActionStatus.draft,
         contract_version_at_action=c.version, created_by=str(user.id),
     )
@@ -1133,6 +1145,7 @@ async def approve_contract_action(contract_id: str, action_id: str, user=Depends
     if recomputed != a.payload_hash:
         raise HTTPException(400, "Freigabe ungueltig: Inhalt wurde nach Freigabe veraendert (Hash-Mismatch). Versand verweigert.")
 
+    await operating_mode.assert_send_allowed(db, membership.tenant_id, a.rendered_subject, body_for_hash)
     send_result = send_negotiation_email(to_email=a.recipient_email, subject=a.rendered_subject,
                                           body=body_for_hash, from_name="NegotiateX.ai")
     if not send_result.get("sent"):

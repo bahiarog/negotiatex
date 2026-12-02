@@ -63,6 +63,9 @@ class Tenant(Base):
     company_name = Column(String(255), nullable=False)
     # Erfolgsgebuehr in % der Einsparung; NULL = nicht vereinbart ("noch nicht ermittelt")
     success_fee_pct = Column(Numeric(5, 2), nullable=True)
+    # NX-030: Produktivbetrieb (Mails ohne Testkennzeichen). Standard Test; umschalten nur Plattform-Admin,
+    # protokolliert in tenant_mode_changes (services/operating_mode.py).
+    live_mode = Column(Boolean, default=False, nullable=False, server_default="false")
     created_at = Column(DateTime, server_default=func.now())
 
 

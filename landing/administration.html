@@ -63,6 +63,9 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:2px solid var(-
       <div><label class="f" for="s-fee">Erfolgsgebühr (% der Einsparung)</label><input id="s-fee" type="number" step="0.01" min="0" max="100" data-field="success_fee_pct" placeholder="nicht vereinbart"></div></div>
     <div class="note">Ist kein Gebührensatz hinterlegt, weisen Einsparungen die Gebühr als „noch nicht ermittelt“ aus und zeigen keinen Nettoeffekt.</div>
     <div style="margin-top:14px"><button class="btn pri">Speichern</button></div></form></div>
+  <div class="card"><div class="card-h"><h2>Betrieb</h2><span id="mode-tag" class="tag"></span></div><div class="card-b" id="mode">
+    <p class="dim" style="margin-top:0">Lade…</p></div></div>
+  <div class="card" id="platform-card" hidden><div class="card-h"><h2>Plattform: Betrieb aller Unternehmenskonten</h2></div><div id="platform"></div></div>
   <div class="card"><div class="card-h"><h2>Systembetrieb</h2></div><div class="card-b">
     <p class="dim" style="margin-top:0">Monitoring und Systemprotokolle sind nur für den Plattformbetrieb zugänglich.</p>
     <a class="btn sm" href="/monitoring/" target="_blank" rel="noopener">Monitoring öffnen</a></div></div>
@@ -121,8 +124,44 @@ document.getElementById('set').onsubmit = async e => {
   catch (err) { fieldErr(err); }
   b.disabled = false;
 };
+const MODE = live => live ? 'Produktivbetrieb' : 'Testbetrieb';
+function fmtTime(s){ return s ? new Date(s + (s.endsWith('Z') ? '' : 'Z')).toLocaleString('de-DE') : ''; }
+async function loadMode() {
+  const box = document.getElementById('mode');
+  let m;
+  try { m = await api('/admin/operating-mode'); } catch (e) { box.innerHTML = `<p class="dim">${esc(e.message)}</p>`; return; }
+  document.getElementById('mode-tag').textContent = MODE(m.live_mode);
+  box.innerHTML = `<p style="margin-top:0">${m.live_mode
+      ? 'Anfragen, Verhandlungen und Zusagen gehen <b>ohne Testkennzeichen</b> an die Dienstleister. Jede Nachricht wird weiterhin erst nach Ihrer Freigabe versendet.'
+      : 'Alle Nachrichten an Dienstleister tragen den Betreffzusatz „[TEST – ]“ und den Hinweis „Testlauf, keine Beauftragung.“'}</p>
+    <p class="dim">Den Produktivbetrieb schaltet der Plattformbetrieb nach Vereinbarung frei. Einzelne Vorhaben lassen sich weiterhin im Testbetrieb führen.</p>
+    ${m.history.length ? `<table><thead><tr><th>Zeitpunkt</th><th>Änderung</th><th>Begründung</th><th>Durch</th></tr></thead><tbody>${m.history.map(h => `<tr>
+      <td>${esc(fmtTime(h.at))}</td><td>${h.scope === 'project' ? 'Vorhaben: ' + (h.live ? 'Testfestsetzung aufgehoben' : 'auf Test festgesetzt') : MODE(h.previous_live) + ' → ' + MODE(h.live)}</td>
+      <td>${esc(h.reason)}</td><td>${esc(h.changed_by_email || h.changed_by)}</td></tr>`).join('')}</tbody></table>` : '<p class="dim">Noch keine Änderung.</p>'}`;
+}
+async function loadPlatform() {
+  let acc;
+  try { acc = await api('/me/access'); } catch (e) { return; }
+  if (!acc.platform_admin) return;
+  document.getElementById('platform-card').hidden = false;
+  const box = document.getElementById('platform');
+  let rows;
+  try { rows = await api('/platform/tenants'); } catch (e) { box.innerHTML = `<div class="card-b">${esc(e.message)}</div>`; return; }
+  box.innerHTML = `<table><thead><tr><th>Unternehmenskonto</th><th>Betrieb</th><th></th></tr></thead><tbody>${rows.map(t => `<tr data-t="${t.id}" data-live="${t.live_mode}">
+    <td><b>${esc(t.company_name)}</b></td><td>${MODE(t.live_mode)}</td>
+    <td style="white-space:nowrap"><button class="btn sm${t.live_mode ? '' : ' bad'}" data-switch>${t.live_mode ? 'Zurück in den Testbetrieb' : 'Produktivbetrieb freischalten'}</button></td></tr>`).join('')}</tbody></table>`;
+  box.querySelectorAll('[data-switch]').forEach(b => b.onclick = async () => {
+    const tr = b.closest('tr'), live = tr.dataset.live !== 'true';
+    const reason = prompt((live ? 'Produktivbetrieb freischalten: Nachrichten gehen dann ohne Testkennzeichen an echte Dienstleister.\n\n' : 'Zurück in den Testbetrieb.\n\n') + 'Begründung (mindestens 10 Zeichen, wird protokolliert):');
+    if (reason === null) return;
+    b.disabled = true;
+    try { await api(`/platform/tenants/${tr.dataset.t}/operating-mode`, { method: 'POST', json: { live, reason } }); toast('Umgeschaltet: ' + MODE(live)); }
+    catch (e) { toast(e.message, true); }
+    loadPlatform(); loadMode();
+  });
+}
 (async () => {
-  loadMembers();
+  loadMembers(); loadMode(); loadPlatform();
   try { const s = await api('/admin/settings'); document.getElementById('s-co').value = s.company_name || ''; document.getElementById('s-fee').value = s.success_fee_pct || ''; } catch (e) {}
 })();
 </script>

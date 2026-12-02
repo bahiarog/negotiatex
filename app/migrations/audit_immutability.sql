@@ -24,7 +24,7 @@ BEGIN
   END IF;
 
   FOREACH t IN ARRAY ARRAY['outreach_approvals', 'rfq_approvals', 'negotiation_approvals',
-                           'contract_approvals', 'action_rejections'] LOOP
+                           'contract_approvals', 'action_rejections', 'tenant_mode_changes'] LOOP
     IF to_regclass('public.' || t) IS NOT NULL THEN
       EXECUTE format('REVOKE UPDATE, DELETE, TRUNCATE ON %I FROM negotiatex_app', t);
       EXECUTE format('GRANT SELECT, INSERT ON %I TO negotiatex_app', t);

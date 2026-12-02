@@ -83,6 +83,8 @@ class Project(Base):
     incumbent_company = Column(String(255), nullable=True)
     incumbent_email = Column(String(255), nullable=True)
     incumbent_contact = Column(String(255), nullable=True)
+    # NX-030: Vorhaben auf Testbetrieb festsetzen, auch wenn der Mandant produktiv ist
+    force_test = Column(Boolean, default=False, nullable=False, server_default="false")
 
     # Ergebnis: Snapshot bei Entscheidung, Abrechnung fuer realisierte Einsparung
     result_json = Column(JSON, nullable=True)
@@ -150,3 +152,19 @@ class OfferReview(Base):
     rules_version = Column(String(20), nullable=False)
     created_by = Column(String(100), nullable=True)
     created_at = Column(DateTime, server_default=func.now())
+
+
+class TenantModeChange(Base):
+    """NX-030: Protokoll jedes Wechsels zwischen Test- und Produktivbetrieb (Mandant oder einzelnes
+    Vorhaben). Nur anlegbar, nicht aenderbar (migrations/operating_mode.sql)."""
+    __tablename__ = "tenant_mode_changes"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True)
+    scope = Column(String(20), nullable=False)          # tenant | project
+    live = Column(Boolean, nullable=False)              # neuer Zustand: true = produktiv (bei project: false = Test festgesetzt)
+    previous_live = Column(Boolean, nullable=False)
+    reason = Column(Text, nullable=False)
+    changed_by = Column(String(100), nullable=False)    # Nutzer-ID
+    changed_by_email = Column(String(255), nullable=True)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)

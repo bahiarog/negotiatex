@@ -34,6 +34,7 @@ from models_contracts import (
 from models_mdc import MDCDocument, MDCDocumentVersion, MDCDocumentType, MDCImportStatus, MDCSupplier
 from models_projects import Project, ProjectStatus, OfferReview
 from models_sourcing import SupplierCandidate, SourcingRequest, OutreachMessage, OutreachDirection, OutreachReminderTimer
+from services import operating_mode
 from services.project_results import offer_total
 
 logger = logging.getLogger(__name__)
@@ -562,7 +563,9 @@ async def _intake_offer(db: AsyncSession, rfq: RFQ, cand: SupplierCandidate, off
         action = RFQAction(
             tenant_id=rfq.tenant_id, rfq_id=rfq.id, supplier_candidate_id=cand.id, kind="receipt_confirmation",
             recipient_email=cand.contact_email,
-            rendered_subject=f"Eingangsbestaetigung Ihres Angebots / {str(cand.id)[:8]}",
+            rendered_subject=operating_mode.mark_subject(f"Eingangsbestaetigung Ihres Angebots / {str(cand.id)[:8]}",
+                                                         await operating_mode.is_live(db, rfq.tenant_id,
+                                                                                      sourcing_request_id=rfq.sourcing_request_id)),
             rendered_body=RECEIPT_BODY.format(ref=str(rfq.id)[:8]),
             status=RFQActionStatus.draft, created_by=str(actor),
         )
