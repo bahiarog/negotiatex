@@ -54,7 +54,8 @@ from routers.auth import User
 from services.project_results import compute_result, offer_total
 from services import operating_mode
 from services.projects import add_event, notify_team
-from services.savings_evidence import build_evidence, evidence_document_ids, label as evidence_label, savings_csv
+from services.savings_evidence import (build_evidence, evidence_document_ids, label as evidence_label, project_scope,
+                                      savings_csv)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -981,6 +982,10 @@ def _attachment_ids(o) -> list:
     return out
 
 
+async def _project_document_ids(db: AsyncSession, p: Project) -> set:
+    return {uuid.UUID(d["id"]) for d in await _documents(db, p)}
+
+
 async def _documents(db: AsyncSession, p: Project) -> list[dict]:
     ids, labels = [], {}
     for did, label in ((p.briefing_document_id, "Briefing"), (p.offer_document_id, "Ihr vorhandenes Angebot")):
@@ -1437,6 +1442,13 @@ async def upload_evidence(project_id: str, kind: str = Form(...), file: UploadFi
             usage_purpose="Beleg Abrechnung" if kind == "invoice" else "Beleg Verhandlungsergebnis")
     except ValueError as e:
         raise field_error("evidence_file", str(e))
+    if doc.rights_revoked_at:
+        raise field_error("evidence_file", "Diese Datei ist im Data Center gesperrt und kann nicht als Beleg dienen.")
+    if doc.usage_scope is None:
+        doc.usage_scope = project_scope(p.id)  # Bindung an dieses Vorhaben (siehe build_evidence)
+    elif doc.usage_scope != project_scope(p.id) and doc.id not in await _project_document_ids(db, p):
+        raise field_error("evidence_file", "Diese Datei ist im Data Center bereits einem anderen Vorgang "
+                                           "zugeordnet und kann hier nicht als Beleg dienen.")
     await db.commit()
     return {"document_id": str(doc.id), "file_name": file.filename}
 
@@ -1460,7 +1472,8 @@ async def record_result(project_id: str, offer_id: str, payload: NegotiatedResul
     total = _dec(payload.total_price, "total_price")
     if total is None or total <= 0:
         raise field_error("total_price", "Bitte den verhandelten Gesamtpreis angeben.")
-    evidence = await build_evidence(db, p.tenant_id, str(access.user.id), payload.document_id, payload.manual_reason)
+    evidence = await build_evidence(db, p.tenant_id, str(access.user.id), payload.document_id, payload.manual_reason,
+                                    p.id, await _project_document_ids(db, p))
     old_total = offer_total(offer, p.quantity)
     qty = offer.quantity if offer.quantity is not None else (p.quantity if p.quantity is not None else Decimal("1"))
     extra = Decimal(offer.freight_cost or 0) + Decimal(offer.other_costs or 0)
@@ -1597,7 +1610,8 @@ async def record_invoice(project_id: str, payload: InvoicePayload, access: Acces
     amount = _dec(payload.amount, "amount")
     if not amount:
         raise field_error("amount", "Bitte den abgerechneten Nettobetrag angeben.")
-    evidence = await build_evidence(db, p.tenant_id, str(access.user.id), payload.document_id, payload.manual_reason)
+    evidence = await build_evidence(db, p.tenant_id, str(access.user.id), payload.document_id, payload.manual_reason,
+                                    p.id, await _project_document_ids(db, p))
     p.invoiced_amount, p.invoiced_at, p.invoiced_by = amount, datetime.utcnow(), str(access.user.id)
     p.invoice_evidence_json = evidence
     if evidence["kind"] == "document":  # Rechnung nach dem Zuschlag ebenfalls unter Aufbewahrungspflicht (NX-033)

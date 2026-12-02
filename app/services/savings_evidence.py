@@ -26,9 +26,16 @@ def _field(field, message):
     return HTTPException(422, {"field": field, "message": message})
 
 
+def project_scope(project_id) -> str:
+    """Vermerk am Dokument: als Beleg fuer dieses Vorhaben hochgeladen (MDCDocument.usage_scope)."""
+    return f"vorhaben:{project_id}"
+
+
 async def build_evidence(db: AsyncSession, tenant_id, user_id: str, document_id: Optional[str],
-                         manual_reason: Optional[str]) -> dict:
-    """Nachweis pruefen und als JSON-Struktur liefern. Beleg hat Vorrang vor der Begruendung."""
+                         manual_reason: Optional[str], project_id=None, project_doc_ids=frozenset()) -> dict:
+    """Nachweis pruefen und als JSON-Struktur liefern. Beleg hat Vorrang vor der Begruendung.
+    Als Beleg zaehlt nur ein Dokument desselben Mandanten, das zu DIESEM Vorhaben gehoert: fuer das Vorhaben
+    hochgeladen (usage_scope) oder bereits in seiner Dokumentliste."""
     if document_id:
         try:
             did = uuid.UUID(str(document_id))
@@ -38,6 +45,8 @@ async def build_evidence(db: AsyncSession, tenant_id, user_id: str, document_id:
                                                           MDCDocument.tenant_id == tenant_id))).scalar_one_or_none()
         if doc is None or doc.rights_revoked_at:
             raise _field("evidence", "Der Beleg wurde nicht gefunden.")
+        if did not in project_doc_ids and (project_id is None or doc.usage_scope != project_scope(project_id)):
+            raise _field("evidence", "Dieser Beleg gehört nicht zu diesem Vorhaben. Bitte hier hochladen.")
         return {"kind": "document", "document_id": str(doc.id), "by": user_id, "at": datetime.utcnow().isoformat()}
     reason = (manual_reason or "").strip()
     if len(reason) < MIN_REASON:
@@ -48,9 +57,10 @@ async def build_evidence(db: AsyncSession, tenant_id, user_id: str, document_id:
 
 def offer_evidence(offer) -> dict:
     """Nachweis fuer den Preis einer Angebotsversion."""
-    raw = (getattr(offer, "raw_extracted_json", None) or {}) if offer is not None else {}
+    raw = getattr(offer, "raw_extracted_json", None) if offer is not None else None
+    raw = raw if isinstance(raw, dict) else {}
     ev = raw.get("evidence")
-    if isinstance(ev, dict) and ev.get("kind") in ("document", "manual"):
+    if isinstance(ev, dict) and ((ev.get("kind") == "document" and _doc_id(ev)) or ev.get("kind") == "manual"):
         return ev
     if raw.get("source") == "verhandlungsergebnis":
         return {"kind": "none"}  # vor NX-036 ohne Nachweis eingetragen
@@ -63,20 +73,31 @@ def project_invoice_evidence(p) -> Optional[dict]:
     if getattr(p, "invoiced_amount", None) is None:
         return None
     ev = getattr(p, "invoice_evidence_json", None)
-    if isinstance(ev, dict) and ev.get("kind") in ("document", "manual"):
+    if isinstance(ev, dict) and ((ev.get("kind") == "document" and _doc_id(ev)) or ev.get("kind") == "manual"):
         return ev
     return {"kind": "none"}
 
 
+def _doc_id(ev) -> Optional[uuid.UUID]:
+    if not isinstance(ev, dict) or ev.get("kind") != "document" or not ev.get("document_id"):
+        return None
+    try:
+        return uuid.UUID(str(ev["document_id"]))
+    except ValueError:
+        return None
+
+
 def evidence_document_ids(offers, p) -> set:
+    """Dokument-IDs aus gespeicherten Nachweisen; ungueltige Eintraege werden uebersprungen."""
     ids = set()
     for o in offers:
-        ev = ((o.raw_extracted_json or {}).get("evidence") or {})
-        if ev.get("kind") == "document" and ev.get("document_id"):
-            ids.add(uuid.UUID(ev["document_id"]))
-    inv = getattr(p, "invoice_evidence_json", None) or {}
-    if inv.get("kind") == "document" and inv.get("document_id"):
-        ids.add(uuid.UUID(inv["document_id"]))
+        raw = o.raw_extracted_json if isinstance(o.raw_extracted_json, dict) else {}
+        did = _doc_id(raw.get("evidence"))
+        if did:
+            ids.add(did)
+    did = _doc_id(getattr(p, "invoice_evidence_json", None))
+    if did:
+        ids.add(did)
     return ids
 
 
@@ -113,7 +134,7 @@ def _cell(key, value) -> str:
         return s.replace(".", ",")          # deutsches Dezimalkomma, ohne Tausenderpunkt (Excel-tauglich)
     if key in DATE_KEYS:
         return s[:10]
-    if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
+    if s[:1] in ("=", "+", "-", "@", "\t", "\r", "\n") or s.lstrip()[:1] in ("=", "+", "-", "@"):
         s = "'" + s                         # keine Formeln in Tabellenprogrammen (CSV-Injection)
     return s
 

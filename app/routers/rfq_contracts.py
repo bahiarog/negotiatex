@@ -508,7 +508,7 @@ async def submit_offer(rfq_id: str, payload: OfferCreate, user=Depends(get_curre
         scope_note=payload.scope_note, spec_confirmed=payload.spec_confirmed,
         # Verknuepfungen zu Belegen setzt nur das System, nie der Client (NX-033).
         raw_extracted_json={k: v for k, v in (payload.raw_extracted_json or {}).items()
-                            if k not in ("mdc_document_id", "attachment_document_ids")} or None,
+                            if k not in ("mdc_document_id", "attachment_document_ids", "evidence", "source")} or None,
         created_by=str(user.id),
     )
     await _apply_comparability(offer, rfq)

@@ -34,9 +34,18 @@ class FakeDB:
 
 
 async def evidence():
-    doc = types.SimpleNamespace(id=uuid.uuid4(), rights_revoked_at=None)
-    ev = await se.build_evidence(FakeDB(doc), "t", "u1", str(doc.id), "egal")
+    pid = uuid.uuid4()
+    doc = types.SimpleNamespace(id=uuid.uuid4(), rights_revoked_at=None, usage_scope=se.project_scope(pid))
+    ev = await se.build_evidence(FakeDB(doc), "t", "u1", str(doc.id), "egal", pid)
     check("Beleg hat Vorrang", (ev["kind"], ev["document_id"]), ("document", str(doc.id)))
+    other = types.SimpleNamespace(id=uuid.uuid4(), rights_revoked_at=None, usage_scope=None)
+    try:
+        await se.build_evidence(FakeDB(other), "t", "u1", str(other.id), None, pid)
+        check("Dokument eines anderen Vorgangs abgelehnt", "angenommen", 422)
+    except HTTPException as e:
+        check("Dokument eines anderen Vorgangs abgelehnt", e.status_code, 422)
+    ev = await se.build_evidence(FakeDB(other), "t", "u1", str(other.id), None, pid, {other.id})
+    check("Dokument aus der Dokumentliste des Vorhabens angenommen", ev["kind"], "document")
     ev = await se.build_evidence(FakeDB(None), "t", "u1", None, "  telefonisch am 3.12. vereinbart  ")
     check("Begruendung -> manuell", (ev["kind"], ev["reason"]), ("manual", "telefonisch am 3.12. vereinbart"))
     for name, args in (("weder Beleg noch Begruendung", (None, None)), ("Begruendung zu kurz", (None, "kurz")),
@@ -68,6 +77,13 @@ def offers():
     o = O({"evidence": {"kind": "document", "document_id": did}})
     check("Beleg-IDs fuer Aufbewahrung", se.evidence_document_ids([o], P(1, {"kind": "manual"})), {uuid.UUID(did)})
     check("Label manuell", se.label({"kind": "manual", "reason": "Papierrechnung"}), "manuell: Papierrechnung")
+    # Kaputte oder untergeschobene Werte: kein Absturz, kein falscher "Beleg"
+    bad = [O({"evidence": {"kind": "document", "document_id": "kaputt"}}), O({"evidence": "Beleg"}), O("text"),
+           O({"evidence": {"kind": "document"}})]
+    check("Kaputte Nachweise -> keine IDs", se.evidence_document_ids(bad, P(1, {"kind": "document", "document_id": "x"})), set())
+    check("Beleg ohne Dokument -> nicht 'Beleg'", [se.offer_evidence(o)["kind"] for o in bad[:2] + bad[3:]], ["none", "none", "none"])
+    check("Abrechnung mit kaputtem Beleg -> ohne Nachweis",
+          se.project_invoice_evidence(P(1, {"kind": "document", "document_id": "x"}))["kind"], "none")
 
 
 def csv_export():
@@ -86,6 +102,8 @@ def csv_export():
     check("Datum gekuerzt", cells[8], "2026-12-02")
     check("Leer statt 0 bei fehlendem Wert", cells[11], "")
     check("Spaltenzahl", len(cells), len(se.CSV_COLUMNS))
+    check("Formel nach Leerzeichen entschaerft", se._cell("title", " =1+1"), "' =1+1")
+    check("Formel nach Zeilenumbruch entschaerft", se._cell("title", "\n=cmd"), "'\n=cmd")
 
 
 def main():
