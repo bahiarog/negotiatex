@@ -39,6 +39,12 @@ def hashing():
     check("Neues Format braucht keine", auth.needs_rehash(h1), False)
     check("Kaputter Hash", auth.verify_password("x", "pbkdf2_sha256$abc$zz$yy"), False)
     check("Kein Hash", auth.verify_password("x", None), False)
+    bad = "a" + chr(0xD800)  # einzelnes Surrogat, wie es per JSON ankommen kann
+    check("Ungueltiges Unicode im Passwort -> kein Absturz", auth.verify_password(bad, h1), False)
+    check("Ungueltiges Unicode, Altbestand -> kein Absturz", auth.verify_password(bad, legacy), False)
+    t0 = time.time(); auth.verify_password("x", legacy); t_legacy = time.time() - t0  # noqa: E702
+    t0 = time.time(); auth.verify_password("x", h1); t_new = time.time() - t0  # noqa: E702
+    check("Altbestand und neues Format etwa gleich schnell", 0.6 < t_legacy / t_new < 1.6, True)
     import jwt
     tok = jwt.decode(auth.make_token("u", "a@b.c", False), auth.SECRET, algorithms=["HS256"])
     check("Token-Laufzeit 7 Tage", round((tok["exp"] - tok["iat"]) / 86400), 7)
@@ -55,8 +61,16 @@ async def limits():
             r = await cl.post("/api/auth/login", json={"email": email, "password": "falsch"}, headers={"X-Real-IP": ip})
             codes.append(r.status_code)
         check("10 Versuche je Minute und IP, dann 429", (codes[:10].count(401), codes[10]), (10, 429))
+        check("429 mit verstaendlicher Meldung und Retry-After",
+              ("Zu viele Versuche" in (r.json().get("detail") or ""), bool(r.headers.get("retry-after"))), (True, True))
         r = await cl.post("/api/auth/login", json={"email": email, "password": "falsch"}, headers={"X-Real-IP": "203.0.113.78"})
-        check("Konto nach 10 Fehlversuchen gesperrt, auch von anderer IP", r.status_code, 429)
+        check("Angreifer-IP sperrt das Konto nicht fuer andere IPs", r.status_code, 401)
+        rc = ratelimit._client()
+        ttl = await rc.ttl(ratelimit._key(email, "203.0.113.78"))
+        check("Zaehler haben Ablaufzeit", 0 < ttl <= ratelimit.FAILED_WINDOW_SECONDS, True)
+        await rc.set(ratelimit._key(email), ratelimit.MAX_FAILED_PER_ACCOUNT, ex=60)
+        r = await cl.post("/api/auth/login", json={"email": email, "password": "falsch"}, headers={"X-Real-IP": "203.0.113.76"})
+        check("Konto nach 50 Fehlversuchen ueber alle IPs gesperrt", (r.status_code, "Fehlversuche" in r.text), (429, True))
         r = await cl.post("/api/auth/login", json={"email": "anderer-" + email, "password": "falsch"},
                           headers={"X-Real-IP": "203.0.113.79"})
         check("Andere Adresse und IP nicht betroffen", r.status_code, 401)
@@ -67,7 +81,8 @@ async def limits():
     # Aufraeumen
     rc = ratelimit._client()
     if rc is not None:
-        for k in [ratelimit._key(email), ratelimit._key("anderer-" + email)]:
+        for k in ([ratelimit._key(email), ratelimit._key("anderer-" + email), ratelimit._key("anderer-" + email, "203.0.113.79")]
+                  + [ratelimit._key(email, f"203.0.113.{i}") for i in (76, 77, 78)]):
             await rc.delete(k)
         async for k in rc.scan_iter(match="nx-rl*203.0.113.7*"):
             await rc.delete(k)

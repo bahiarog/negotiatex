@@ -9,7 +9,7 @@ from sqlalchemy.sql import func
 from pydantic import BaseModel
 import asyncio, hashlib, hmac, secrets, json
 from database import get_db, Base
-from ratelimit import check_login_allowed, clear_login_failures, limiter, record_login_failure
+from ratelimit import check_login_allowed, clear_login_failures, client_ip, limiter, record_login_failure
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -68,13 +68,20 @@ HASH_PREFIX = "pbkdf2_sha256"
 TOKEN_DAYS = int(os.getenv("TOKEN_DAYS", "7"))
 
 
+def _pw(password: str) -> bytes:
+    return password.encode("utf-8", "surrogatepass")
+
+
 def _legacy_hash(password: str) -> str:
-    return hashlib.pbkdf2_hmac('sha256', password.encode(), SECRET.encode(), 100000).hex()
+    # Altbestand (100.000 Runden) plus Ausgleichsrunden, damit die Pruefzeit nicht verraet, ob ein Konto
+    # noch den alten Hash hat (NX-100 QA N1). Das Ergebnis der Ausgleichsrunden wird verworfen.
+    hashlib.pbkdf2_hmac('sha256', b"x", b"ausgleich-nx100", PBKDF2_ITERATIONS - 100000)
+    return hashlib.pbkdf2_hmac('sha256', _pw(password), SECRET.encode(), 100000).hex()
 
 
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), PBKDF2_ITERATIONS).hex()
+    digest = hashlib.pbkdf2_hmac('sha256', _pw(password), bytes.fromhex(salt), PBKDF2_ITERATIONS).hex()
     return f"{HASH_PREFIX}${PBKDF2_ITERATIONS}${salt}${digest}"
 
 
@@ -84,11 +91,14 @@ def verify_password(password: str, stored: Optional[str]) -> bool:
     if stored.startswith(HASH_PREFIX + "$"):
         try:
             _, iterations, salt, digest = stored.split("$")
-            calc = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), int(iterations)).hex()
-        except (ValueError, TypeError):
+            calc = hashlib.pbkdf2_hmac('sha256', _pw(password), bytes.fromhex(salt), int(iterations)).hex()
+        except (ValueError, TypeError, UnicodeError):
             return False
         return hmac.compare_digest(calc, digest)
-    return hmac.compare_digest(_legacy_hash(password), stored)
+    try:
+        return hmac.compare_digest(_legacy_hash(password), stored)
+    except (TypeError, UnicodeError):
+        return False
 
 
 def needs_rehash(stored: Optional[str]) -> bool:
@@ -160,7 +170,7 @@ async def auth_config():
 
 
 @router.post("/register")
-@limiter.limit("5/hour")
+@limiter.limit("10/hour")
 async def register(payload: RegisterPayload, request: Request, db: AsyncSession = Depends(get_db)):
     if payload.account_type != "customer":
         raise HTTPException(403, "Über die Registrierung können nur Kundenkonten angelegt werden. "
@@ -225,17 +235,19 @@ async def register(payload: RegisterPayload, request: Request, db: AsyncSession 
 @limiter.limit("10/minute;100/hour")
 async def login(payload: LoginPayload, request: Request, db: AsyncSession = Depends(get_db)):
     email = payload.email.strip().lower()
-    await check_login_allowed(email)
+    ip = client_ip(request)
+    await check_login_allowed(email, ip)
     r = await db.execute(select(User).where(User.email == email))
     user = r.scalar_one_or_none()
     # Auch ohne Konto gleich lange rechnen -- sonst verraet die Antwortzeit, ob die Adresse registriert ist.
-    ok = await asyncio.to_thread(verify_password, payload.password, user.password_hash if user else _dummy_hash())
+    stored = user.password_hash if user else await asyncio.to_thread(_dummy_hash)
+    ok = await asyncio.to_thread(verify_password, payload.password, stored)
     if not user or not ok:
-        await record_login_failure(email)
+        await record_login_failure(email, ip)
         raise HTTPException(401, "E-Mail oder Passwort falsch.")
     if not user.is_active:
         raise HTTPException(403, "Konto deaktiviert. Bitte kontaktieren Sie uns.")
-    await clear_login_failures(email)
+    await clear_login_failures(email, ip)
     if needs_rehash(user.password_hash):
         user.password_hash = await hash_password_async(payload.password)  # Altbestand umstellen (NX-100)
         await db.commit()
@@ -300,7 +312,7 @@ async def reset_password(payload: ResetPasswordPayload, request: Request, db: As
     user.password_hash = await hash_password_async(payload.password)
     reset.used_at = datetime.utcnow()
     await db.commit()
-    await clear_login_failures(user.email)
+    await clear_login_failures(user.email, client_ip(request))
 
     return {"message": "Passwort erfolgreich geändert. Sie können sich jetzt anmelden."}
 

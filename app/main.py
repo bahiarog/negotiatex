@@ -1,7 +1,6 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 import asyncio
 import os
@@ -46,7 +45,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="NegotiateX.ai API", version="3.0.0", lifespan=lifespan)
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+from ratelimit import rate_limit_handler  # noqa: E402
+app.add_exception_handler(RateLimitExceeded, rate_limit_handler)  # NX-100: Meldung im Feld detail
 # NX-100: Die Oberflaeche laeuft auf derselben Domain und sendet den Token im Authorization-Header (keine Cookies);
 # fremde Seiten duerfen die API nicht aus dem Browser heraus aufrufen.
 _CORS = [o.strip() for o in os.getenv("CORS_ORIGINS", "https://negotiatex.ai,https://www.negotiatex.ai").split(",") if o.strip()]
