@@ -7,8 +7,9 @@ from sqlalchemy import select, Column, String, Boolean, DateTime
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 from pydantic import BaseModel
-import hashlib, secrets, json
+import asyncio, hashlib, hmac, secrets, json
 from database import get_db, Base
+from ratelimit import check_login_allowed, clear_login_failures, limiter, record_login_failure
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -59,13 +60,59 @@ class User(Base):
     created_at = Column(DateTime, server_default=func.now())
 
 # -- Helpers --
+# NX-100: Passwort-Hash mit eigenem Zufalls-Salt je Nutzer (Format "pbkdf2_sha256$<iter>$<salt>$<hash>").
+# Altbestand (ein gemeinsamer Salt = SECRET_KEY, 100.000 Runden) wird beim naechsten erfolgreichen Login
+# automatisch umgestellt.
+PBKDF2_ITERATIONS = 600_000
+HASH_PREFIX = "pbkdf2_sha256"
+TOKEN_DAYS = int(os.getenv("TOKEN_DAYS", "7"))
+
+
+def _legacy_hash(password: str) -> str:
+    return hashlib.pbkdf2_hmac('sha256', password.encode(), SECRET.encode(), 100000).hex()
+
+
 def hash_password(password: str) -> str:
-    salt = SECRET.encode()
-    return hashlib.pbkdf2_hmac('sha256', password.encode(), salt, 100000).hex()
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), PBKDF2_ITERATIONS).hex()
+    return f"{HASH_PREFIX}${PBKDF2_ITERATIONS}${salt}${digest}"
+
+
+def verify_password(password: str, stored: Optional[str]) -> bool:
+    if not stored:
+        return False
+    if stored.startswith(HASH_PREFIX + "$"):
+        try:
+            _, iterations, salt, digest = stored.split("$")
+            calc = hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), int(iterations)).hex()
+        except (ValueError, TypeError):
+            return False
+        return hmac.compare_digest(calc, digest)
+    return hmac.compare_digest(_legacy_hash(password), stored)
+
+
+def needs_rehash(stored: Optional[str]) -> bool:
+    return not (stored or "").startswith(f"{HASH_PREFIX}${PBKDF2_ITERATIONS}$")
+
+
+_DUMMY = []
+
+
+def _dummy_hash() -> str:
+    if not _DUMMY:
+        _DUMMY.append(hash_password(secrets.token_hex(8)))
+    return _DUMMY[0]
+
+
+async def hash_password_async(password: str) -> str:
+    """Hashen kostet bewusst Rechenzeit -- im Thread, damit der Server nicht blockiert."""
+    return await asyncio.to_thread(hash_password, password)
+
 
 def make_token(user_id: str, email: str, is_admin: bool) -> str:
     import time, jwt as pyjwt
-    payload = {"id": user_id, "email": email, "is_admin": is_admin, "exp": int(time.time()) + 86400 * 30, "iat": int(time.time())}
+    payload = {"id": user_id, "email": email, "is_admin": is_admin, "exp": int(time.time()) + 86400 * TOKEN_DAYS,
+               "iat": int(time.time())}
     return pyjwt.encode(payload, SECRET, algorithm="HS256")
 
 def user_to_dict(user):
@@ -113,6 +160,7 @@ async def auth_config():
 
 
 @router.post("/register")
+@limiter.limit("5/hour")
 async def register(payload: RegisterPayload, request: Request, db: AsyncSession = Depends(get_db)):
     if payload.account_type != "customer":
         raise HTTPException(403, "Über die Registrierung können nur Kundenkonten angelegt werden. "
@@ -135,7 +183,7 @@ async def register(payload: RegisterPayload, request: Request, db: AsyncSession 
         name=payload.name.strip(),
         email=email,
         company_name=payload.company_name.strip(),
-        password_hash=hash_password(payload.password),
+        password_hash=await hash_password_async(payload.password),
         is_admin=(email == ADMIN_EMAIL),
         plan="paid" if email == ADMIN_EMAIL else "free",
     )
@@ -174,18 +222,29 @@ async def register(payload: RegisterPayload, request: Request, db: AsyncSession 
     return {"access_token": token, "user": user_to_dict(user)}
 
 @router.post("/login")
-async def login(payload: LoginPayload, db: AsyncSession = Depends(get_db)):
-    r = await db.execute(select(User).where(User.email == payload.email.lower()))
+@limiter.limit("10/minute;100/hour")
+async def login(payload: LoginPayload, request: Request, db: AsyncSession = Depends(get_db)):
+    email = payload.email.strip().lower()
+    await check_login_allowed(email)
+    r = await db.execute(select(User).where(User.email == email))
     user = r.scalar_one_or_none()
-    if not user or user.password_hash != hash_password(payload.password):
+    # Auch ohne Konto gleich lange rechnen -- sonst verraet die Antwortzeit, ob die Adresse registriert ist.
+    ok = await asyncio.to_thread(verify_password, payload.password, user.password_hash if user else _dummy_hash())
+    if not user or not ok:
+        await record_login_failure(email)
         raise HTTPException(401, "E-Mail oder Passwort falsch.")
     if not user.is_active:
         raise HTTPException(403, "Konto deaktiviert. Bitte kontaktieren Sie uns.")
+    await clear_login_failures(email)
+    if needs_rehash(user.password_hash):
+        user.password_hash = await hash_password_async(payload.password)  # Altbestand umstellen (NX-100)
+        await db.commit()
     token = make_token(str(user.id), user.email, user.is_admin)
     return {"access_token": token, "user": user_to_dict(user)}
 
 @router.post("/forgot-password")
-async def forgot_password(payload: ForgotPasswordPayload, db: AsyncSession = Depends(get_db)):
+@limiter.limit("5/hour")
+async def forgot_password(payload: ForgotPasswordPayload, request: Request, db: AsyncSession = Depends(get_db)):
     """Always returns a generic success message, regardless of whether the
     email exists, so attackers cannot enumerate registered addresses."""
     generic_msg = {"message": "Falls ein Konto mit dieser E-Mail existiert, haben wir einen Link zum Zurücksetzen gesendet."}
@@ -221,7 +280,8 @@ async def forgot_password(payload: ForgotPasswordPayload, db: AsyncSession = Dep
 
 
 @router.post("/reset-password")
-async def reset_password(payload: ResetPasswordPayload, db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/hour")
+async def reset_password(payload: ResetPasswordPayload, request: Request, db: AsyncSession = Depends(get_db)):
     if len(payload.password) < 8:
         raise HTTPException(400, "Passwort muss mindestens 8 Zeichen haben.")
 
@@ -237,9 +297,10 @@ async def reset_password(payload: ResetPasswordPayload, db: AsyncSession = Depen
     if not user:
         raise HTTPException(404, "Benutzer nicht gefunden.")
 
-    user.password_hash = hash_password(payload.password)
+    user.password_hash = await hash_password_async(payload.password)
     reset.used_at = datetime.utcnow()
     await db.commit()
+    await clear_login_failures(user.email)
 
     return {"message": "Passwort erfolgreich geändert. Sie können sich jetzt anmelden."}
 

@@ -1,10 +1,10 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
+from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 import asyncio
+import os
 from sqlalchemy import text
 from database import engine, admin_engine, Base
 import models_v2  # noqa: F401 -- registers Phase 1 tables (tenants, cases, documents, ...) on Base.metadata
@@ -21,7 +21,7 @@ from fastapi import Depends
 from access import require_procurement, require_platform_admin, platform_admin_except
 from routers.rfq_contracts import rfq_router, contracts_router
 
-limiter = Limiter(key_func=get_remote_address)
+from ratelimit import limiter  # NX-100: Zaehler in Redis, IP aus X-Real-IP
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -47,7 +47,10 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="NegotiateX.ai API", version="3.0.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+# NX-100: Die Oberflaeche laeuft auf derselben Domain und sendet den Token im Authorization-Header (keine Cookies);
+# fremde Seiten duerfen die API nicht aus dem Browser heraus aufrufen.
+_CORS = [o.strip() for o in os.getenv("CORS_ORIGINS", "https://negotiatex.ai,https://www.negotiatex.ai").split(",") if o.strip()]
+app.add_middleware(CORSMiddleware, allow_origins=_CORS, allow_credentials=False, allow_methods=["*"], allow_headers=["*"])
 
 from prometheus_fastapi_instrumentator import Instrumentator
 Instrumentator().instrument(app).expose(app, endpoint="/api/metrics", include_in_schema=False)
