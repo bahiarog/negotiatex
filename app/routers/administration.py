@@ -24,7 +24,7 @@ from access import (ROLE_LABELS, ROLES, Access, get_access, require_admin, requi
 from database import get_db
 from models_projects import Project, TenantModeChange
 from models_v2 import Membership, MembershipRole, Tenant
-from routers.auth import PasswordResetToken, User, hash_password
+from routers.auth import PasswordResetToken, User, hash_password_async
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -106,7 +106,7 @@ async def invite_member(payload: MemberPayload, access: Access = Depends(require
             raise _field("email", "Diese Person ist bereits einem Mandanten zugeordnet.", 409)
     else:
         user = User(name=(payload.name or "").strip() or email.split("@")[0], email=email, company_name=None,
-                    password_hash=hash_password(secrets.token_urlsafe(24)), is_admin=False, plan="free")
+                    password_hash=await hash_password_async(secrets.token_urlsafe(24)), is_admin=False, plan="free")
         db.add(user)
         await db.flush()
     db.add(Membership(tenant_id=access.tenant_id, user_id=user.id, role=MembershipRole.member,
