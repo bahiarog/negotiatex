@@ -433,7 +433,7 @@ async def run(ctx):
         # ---- 7. Pruefpaket (NX-032) ------------------------------------------------------------------------
         import zipfile as _zf
         r = await cl.get(f"/api/v1/projects/{pid}/audit-package", headers=hk)
-        names_, bad_hash, zf = [], ["kein ZIP"], None
+        names_, bad_hash, zf, man = [], ["kein ZIP"], None, {}
         if r.status_code == 200:
             zf = _zf.ZipFile(io.BytesIO(r.content))
             names_ = zf.namelist()
@@ -444,6 +444,7 @@ async def run(ctx):
         has_docs = sum(1 for n in names_ if n.startswith("dokumente/") and not n.endswith(".fehlt.txt"))
         check("Pruefpaket", "Vollstaendig, jede Datei mit stimmendem SHA-256",
               r.status_code == 200 and all(n in names_ for n in need) and not bad_hash and has_docs >= 3
+              and man.get("scope") == "customer" and "dokumente/dokumente.json" in names_
               and any(n.startswith("mails/") and n.endswith(".eml") for n in names_),
               f"{r.status_code}, {len(names_)} Dateien, {has_docs} Dokumente, Abweichungen {bad_hash[:3]}")
         fr = json.loads(zf.read("freigaben.json")) if zf else []

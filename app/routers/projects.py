@@ -25,6 +25,7 @@ erzeugt nur Entwuerfe fuer Zu- und Absagen.
 """
 import asyncio
 import logging
+import os
 import uuid
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -1039,16 +1040,22 @@ async def audit_package(project_id: str, access: Access = Depends(get_access), d
     if not (access.workspace or access.can_decide or access.admin):
         raise HTTPException(403, "Das Prüfpaket können Einkauf, Entscheider und Administratoren abrufen.")
     p = await _get_project(project_id, access, db)
+    from starlette.background import BackgroundTask
     from services.audit_package import build_audit_package
-    data, manifest = await build_audit_package(db, p, str(access.user.id), await _tenant(db, p.tenant_id))
-    await add_event(db, p, "audit_package", "Prüfpaket erstellt",
-                    f"Manifest SHA-256: {manifest['manifest_sha256']} · {len(manifest['files'])} Dateien",
-                    actor=str(access.user.id))
-    await db.commit()
+    full = bool(access.workspace or access.admin)   # Kundinnen: Kundensicht (ohne interne Ereignisse/Entwuerfe)
+    path, manifest = await build_audit_package(db, p, str(access.user.id), await _tenant(db, p.tenant_id), full=full)
+    try:
+        await add_event(db, p, "audit_package", "Prüfpaket erstellt",
+                        f"Manifest SHA-256: {manifest['manifest_sha256']} · {len(manifest['files'])} Dateien"
+                        + ("" if full else " · Kundensicht"), actor=str(access.user.id))
+        await db.commit()
+    except BaseException:
+        os.remove(path)
+        raise
     name = f"pruefpaket-{_safe_name(p.title)}-{datetime.utcnow():%Y%m%d-%H%M}.zip"
-    return Response(content=data, media_type="application/zip",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"',
-                             "X-Manifest-SHA256": manifest["manifest_sha256"]})
+    return FileResponse(path, media_type="application/zip", filename=name,
+                        headers={"X-Manifest-SHA256": manifest["manifest_sha256"]},
+                        background=BackgroundTask(os.remove, path))
 
 
 def _safe_name(s: str) -> str:
