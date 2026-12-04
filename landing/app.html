@@ -837,13 +837,22 @@ function manualPanel(p, ws) {
 function tabDocs(box, d, ws) {
   const p = d.project;
   const events = d.events.filter(e => ws || !e.internal);
-  box.innerHTML = `<div class="grid2"><div class="card"><div class="card-h"><h2>Dokumente</h2></div>
+  const canAudit = ws || (d.viewer && (d.viewer.can_decide || d.viewer.admin));
+  box.innerHTML = `<div class="grid2"><div class="card"><div class="card-h"><h2>Dokumente</h2>${canAudit ? '<button class="btn sm" id="audit-pkg" title="ZIP mit Zeitstrahl, Freigaben, Mails, allen Dokumentversionen, Prüfberichten und Ergebnis – jede Datei mit SHA-256">Prüfpaket herunterladen</button>' : ''}</div>
       ${d.documents.length ? `<ul class="list">${d.documents.map(x => `<li><div><b>${esc(x.label)}</b><div class="dim">${esc(x.file_name || '')} · ${dateDe(x.uploaded_at)}</div></div>
         ${x.downloadable ? `<button class="btn sm" data-dl="${x.id}" data-name="${esc(x.file_name || 'dokument')}">Herunterladen</button>` : '<span class="dim">nicht verfügbar</span>'}</li>`).join('')}</ul>`
         : `<div class="empty">Noch keine Dokumente. Briefing und Angebote erscheinen hier automatisch.</div>`}</div>
     <div class="card"><div class="card-h"><h2>Verlauf</h2></div>
       ${events.length ? `<ul class="tl">${events.map(e => `<li class="${e.agent ? 'ag' : ''}">${agentMark(e.agent)}<div class="tx"><span class="w">${when(e.at)}${e.emailed ? ' · per E-Mail' : ''}</span>${agentName(e.agent)}${e.kind === 'offer_received' ? `<a class="link" href="${projectUrl(p.id, ws, 'angebote')}"><b>${esc(e.title)}</b> →</a>` : e.milestone ? '<b>' + esc(e.title) + '</b>' : esc(e.title)}${e.internal ? ' <span class="tag">intern</span>' : ''}
         ${e.detail ? `<div class="d" style="white-space:pre-line">${esc(e.detail)}</div>` : ''}</div></li>`).join('')}</ul>` : '<div class="empty">Noch keine Einträge.</div>'}</div></div>`;
+  const ap = box.querySelector('#audit-pkg');
+  if (ap) ap.onclick = () => busy(ap, async () => {
+    const r = await fetch(`/api/v1/projects/${p.id}/audit-package`, { headers: { Authorization: 'Bearer ' + token } });
+    if (!r.ok) { const b = await r.json().catch(() => ({})); throw new ApiError(r.status, b.detail || 'Prüfpaket konnte nicht erstellt werden.'); }
+    const cd = r.headers.get('Content-Disposition') || '', m = cd.match(/filename="([^"]+)"/);
+    const url = URL.createObjectURL(await r.blob()); const a = document.createElement('a'); a.href = url; a.download = m ? m[1] : 'pruefpaket.zip'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 2000);
+    toast('Prüfpaket erstellt – der Abruf steht im Verlauf'); reloadProject();
+  });
   box.querySelectorAll('[data-dl]').forEach(b => b.onclick = () => busy(b, async () => {
     const r = await fetch(`/api/v1/projects/${p.id}/documents/${b.dataset.dl}`, { headers: { Authorization: 'Bearer ' + token } });
     if (!r.ok) throw new Error('Download nicht möglich.');

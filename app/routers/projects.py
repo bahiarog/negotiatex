@@ -967,7 +967,8 @@ async def get_project(project_id: str, access: Access = Depends(get_access), db:
                     "internal": not e.customer_visible, "emailed": bool(e.emailed_at),
                     "at": e.created_at.isoformat() if e.created_at else None} for e in events],
         "viewer": {"workspace": access.workspace, "procurement": access.procurement, "can_decide": access.can_decide,
-                   "can_approve_messages": access.can_approve_messages, "can_edit": _can_edit(p, access)},
+                   "can_approve_messages": access.can_approve_messages, "can_edit": _can_edit(p, access),
+                   "admin": access.admin},
         "workspace": {"drafts": s["drafts"]} if access.workspace else None,
     }
 
@@ -1028,6 +1029,31 @@ async def _documents(db: AsyncSession, p: Project) -> list[dict]:
                     "uploaded_at": v.created_at.isoformat() if v and v.created_at else None,
                     "downloadable": bool(v and v.file_path and not d.rights_revoked_at)})
     return out
+
+
+@router.get("/{project_id}/audit-package")
+async def audit_package(project_id: str, access: Access = Depends(get_access), db: AsyncSession = Depends(get_db)):
+    """NX-032: Pruefpaket (ZIP) mit Zeitstrahl, Freigaben/Ablehnungen, Mails, allen Dokumentversionen,
+    Pruefberichten, Ergebnis und manifest.json mit SHA-256 je Datei. Fuer Arbeitsbereich, Entscheider und
+    Admins des Mandanten; der Abruf wird mit Manifest-Hash im Zeitstrahl festgehalten."""
+    if not (access.workspace or access.can_decide or access.admin):
+        raise HTTPException(403, "Das Prüfpaket können Einkauf, Entscheider und Administratoren abrufen.")
+    p = await _get_project(project_id, access, db)
+    from services.audit_package import build_audit_package
+    data, manifest = await build_audit_package(db, p, str(access.user.id), await _tenant(db, p.tenant_id))
+    await add_event(db, p, "audit_package", "Prüfpaket erstellt",
+                    f"Manifest SHA-256: {manifest['manifest_sha256']} · {len(manifest['files'])} Dateien",
+                    actor=str(access.user.id))
+    await db.commit()
+    name = f"pruefpaket-{_safe_name(p.title)}-{datetime.utcnow():%Y%m%d-%H%M}.zip"
+    return Response(content=data, media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"',
+                             "X-Manifest-SHA256": manifest["manifest_sha256"]})
+
+
+def _safe_name(s: str) -> str:
+    import re as _re
+    return (_re.sub(r"[^A-Za-z0-9._-]+", "-", s or "vorhaben").strip("-") or "vorhaben")[:40]
 
 
 @router.get("/{project_id}/documents/{document_id}")

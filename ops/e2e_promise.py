@@ -430,13 +430,48 @@ async def run(ctx):
             locked = True
         check("Betrieb", "Umschaltungen protokolliert und nicht aenderbar", log == 2 and locked, f"{log} Eintraege, gesperrt={locked}")
 
+        # ---- 7. Pruefpaket (NX-032) ------------------------------------------------------------------------
+        import zipfile as _zf
+        r = await cl.get(f"/api/v1/projects/{pid}/audit-package", headers=hk)
+        names_, bad_hash, zf = [], ["kein ZIP"], None
+        if r.status_code == 200:
+            zf = _zf.ZipFile(io.BytesIO(r.content))
+            names_ = zf.namelist()
+            man = json.loads(zf.read("manifest.json"))
+            bad_hash = [f["path"] for f in man["files"] if hashlib.sha256(zf.read(f["path"])).hexdigest() != f["sha256"]]
+        need = ["README.txt", "zeitstrahl.csv", "freigaben.csv", "ablehnungen.json", "nachrichten.json", "angebote.json",
+                "pruefberichte.json", "ergebnis.json", "vorhaben.json", "betrieb.json"]
+        has_docs = sum(1 for n in names_ if n.startswith("dokumente/") and not n.endswith(".fehlt.txt"))
+        check("Pruefpaket", "Vollstaendig, jede Datei mit stimmendem SHA-256",
+              r.status_code == 200 and all(n in names_ for n in need) and not bad_hash and has_docs >= 3
+              and any(n.startswith("mails/") and n.endswith(".eml") for n in names_),
+              f"{r.status_code}, {len(names_)} Dateien, {has_docs} Dokumente, Abweichungen {bad_hash[:3]}")
+        fr = json.loads(zf.read("freigaben.json")) if zf else []
+        check("Pruefpaket", "Freigabe mit Person und nachgerechnetem Hash",
+              any(x["hash_stimmt_mit_inhalt"] == "ja" and "E2E Experte" in (x["freigegeben_von"] or "") for x in fr),
+              f"{len(fr)} Freigabe(n)")
+        ev = await call("GET", f"/projects/{pid}", he)
+        man_sha = hashlib.sha256(zf.read("manifest.json")).hexdigest() if zf else "-"
+        check("Pruefpaket", "Abruf im Zeitstrahl mit Manifest-Hash",
+              any(e["kind"] == "audit_package" and man_sha in (e.get("detail") or "") for e in ev.get("events") or [])
+              and r.headers.get("x-manifest-sha256") == man_sha)
+        r_b = await cl.get(f"/api/v1/projects/{pid}/audit-package", headers=hb)
+        check("Pruefpaket", "Mandant B kann das Pruefpaket von A nicht abrufen", r_b.status_code in (403, 404), str(r_b.status_code))
+        leak = []
+        if zf:
+            for n in names_:
+                blob = zf.read(n)
+                if str(ctx["b"]).encode() in blob or f"E2E Produktiv {STAMP}".encode() in blob or supplier_b.encode() in blob:
+                    leak.append(n)
+        check("Pruefpaket", "Keine Daten von Mandant B im Paket", zf is not None and not leak, ", ".join(leak)[:120])
+
         foreign = [m["to"] for m in SENT if not m["to"].endswith("@example.invalid")]
         check("Sicherheit", "Alle abgefangenen Mails nur an Test-Adressen", not foreign, ", ".join(foreign)[:120])
         check("Sicherheit", "Kein SMTP-Versuch, KI nur als Attrappe", not SMTP_ATTEMPTS and len(AI_CALLS) > 0,
               f"{len(SENT)} Mails abgefangen, {len(AI_CALLS)} KI-Attrappen, {len(SMTP_ATTEMPTS)} SMTP-Versuche")
 
 
-EXPECTED_CHECKS = 45 # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
+EXPECTED_CHECKS = 50 # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
 
 
 async def main():
