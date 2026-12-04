@@ -145,7 +145,8 @@ class _Zip:
 async def build_audit_package(db: AsyncSession, p, requested_by, tenant, full: bool = True) -> tuple[str, dict]:
     """Erzeugt das Pruefpaket als temporaere ZIP-Datei. Rueckgabe: (Pfad, Manifest); der Aufrufer loescht die Datei.
     full=False (Kundin ohne Arbeitsbereich/Admin): ohne interne Ereignisse, ohne unversandte Entwuerfe und ohne
-    E-Mail-Adressen aus dem Betriebsprotokoll -- entspricht dem, was sie in der Oberflaeche sieht."""
+    E-Mail-Adressen aus dem Betriebsprotokoll. Mails, NDA-/Vertragstexte und Ablehnungen bleiben enthalten
+    (mandantenintern; Umfang siehe README im Paket)."""
     async with _LOCK:
         z = _Zip()
         try:
@@ -388,7 +389,14 @@ async def _build(db, p, requested_by, tenant, full, z: _Zip) -> dict:
                       note=ver["im_paket"])
             entry["versionen"].append(ver)
         doc_index.append(entry)
-    checks = await asyncio.to_thread(z.write_pending)   # Dateien lesen, hashen, komprimieren -- nicht im Event-Loop
+    # Dateien lesen, hashen, komprimieren -- nicht im Event-Loop. shield: bricht die Anfrage ab, laeuft der Thread
+    # trotzdem zu Ende, bevor die Datei verworfen wird (kein Schreiben in eine geschlossene ZIP-Datei).
+    job = asyncio.ensure_future(asyncio.to_thread(z.write_pending))
+    try:
+        checks = await asyncio.shield(job)
+    except asyncio.CancelledError:
+        await asyncio.wait([job])
+        raise
     by_path = {c["path"]: c for c in checks}
     for e in doc_index:
         for v in e["versionen"]:
