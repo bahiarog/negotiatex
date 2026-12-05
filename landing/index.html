@@ -7,9 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>NegotiateX.ai — Angebote für Marketing- und Agenturleistungen prüfen und verhandeln</title>
 <meta name="description" content="NegotiateX prüft Angebote für Marketing- und Agenturleistungen auf Preis, Konditionen und AGB und bereitet die Verhandlung vor. Anfragen und Verhandlungsnachrichten an Dienstleister gehen erst nach Ihrer Freigabe hinaus.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;600;700&family=DM+Mono:wght@300;400;500&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/fonts.css">
 <link rel="stylesheet" href="/assets/theme.css">
 <style>
   /* Page-specific rules for index.html only. Shared tokens (:root), base
@@ -124,6 +122,7 @@
   .btn-cta-ghost { font-size: 15px; color: var(--text-muted); text-decoration: none; padding: 18px 32px; border: 1px solid var(--border); border-radius: 8px; transition: border-color 0.2s, color 0.2s; }
   .btn-cta-ghost:hover { border-color: var(--gold-border); color: var(--text); }
 
+  .steps-grid.five { grid-template-columns: repeat(5, 1fr); }
   .pricing-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 64px; }
   .pricing-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: 16px; padding: 48px 40px; position: relative; transition: border-color 0.25s, transform 0.25s; }
   .pricing-card:hover { border-color: var(--gold-border); transform: translateY(-4px); }
@@ -150,6 +149,7 @@
 
   @media (max-width: 960px) {
     .steps-grid, .benchmark-grid { grid-template-columns: 1fr; }
+    .steps-grid.five { grid-template-columns: 1fr; }
     .industries-grid { grid-template-columns: 1fr 1fr; }
     .pricing-grid { grid-template-columns: 1fr; }
     .hero-stat-bar { gap: 32px; flex-wrap: wrap; }
@@ -165,10 +165,9 @@
 <body>
 
 <div class="cookie-banner" id="cookieBanner">
-  <p class="cookie-text" id="cookieText">Wir verwenden Cookies, um Ihnen die bestmögliche Nutzererfahrung zu bieten. Mit Klick auf „Akzeptieren" stimmen Sie zu.</p>
+  <p class="cookie-text" id="cookieText">Diese Seite setzt keine Tracking- oder Werbe-Cookies. Im Browser gespeichert werden nur Ihre Spracheinstellung und – nach der Anmeldung – Ihre Sitzung. <a href="/privacy">Datenschutz</a></p>
   <div class="cookie-actions">
-    <button class="cookie-btn-decline" onclick="declineCookies()" id="cookieBtnDecline">Nur notwendige</button>
-    <button class="cookie-btn-accept" onclick="acceptCookies()" id="cookieBtnAccept">Akzeptieren</button>
+    <button class="cookie-btn-accept" onclick="acceptCookies()" id="cookieBtnAccept">Verstanden</button>
   </div>
 </div>
 
@@ -240,40 +239,40 @@
 
 <section class="steps-section" id="wie-es-funktioniert">
   <div class="container">
-    <span class="section-eyebrow">Der Ablauf</span>
-    <h2 class="section-title">Einmal kennenlernen.<br>Danach arbeiten Sie mit dem Agenten.</h2>
-    <p class="section-sub">Sensible Kalkulationen und Agenturangebote teilen Sie erst, wenn Sie wissen, mit wem Sie es zu tun haben. Deshalb steht ein einmaliges Kennenlerngespr&#228;ch am Anfang &#8211; jeder weitere Vorgang danach l&#228;uft &#252;ber den KI-Agenten.</p>
+    <span class="section-eyebrow" id="st_eb">Der Ablauf</span>
+    <h2 class="section-title" id="st_t">Einmal kennenlernen.<br>Danach arbeiten Sie mit dem Agenten.</h2>
+    <p class="section-sub" id="st_s">Sensible Kalkulationen und Agenturangebote teilen Sie erst, wenn Sie wissen, mit wem Sie es zu tun haben. Deshalb steht ein einmaliges Kennenlerngespr&#228;ch am Anfang &#8211; jeder weitere Vorgang danach l&#228;uft &#252;ber den KI-Agenten.</p>
     <div class="steps-grid" style="margin-top:48px">
       <div class="step">
         <span class="step-num">01</span>
         <div class="step-icon">&#128197;</div>
-        <h3>Termin anfragen</h3>
-        <p>&#220;ber den Button &#8222;Erstgespr&#228;ch vereinbaren&#8220; fragen Sie einen kostenlosen 30-Minuten-Termin an &#8211; unverbindlich und vertraulich.</p>
-        <span class="step-badge">EINMALIG &#183; KOSTENLOS</span>
+        <h3 id="st1h">Termin anfragen</h3>
+        <p id="st1p">&#220;ber den Button &#8222;Erstgespr&#228;ch vereinbaren&#8220; fragen Sie einen kostenlosen 30-Minuten-Termin an &#8211; unverbindlich und vertraulich.</p>
+        <span class="step-badge" id="st1b">EINMALIG &#183; KOSTENLOS</span>
         <span class="step-connector">&#8594;</span>
       </div>
       <div class="step">
         <span class="step-num">02</span>
         <div class="step-icon">&#129309;</div>
-        <h3>Kennenlernen & NDA</h3>
-        <p>Wir kl&#228;ren Ihren Bedarf und erkl&#228;ren unsere Methodik. Auf Wunsch unterzeichnen wir vorab eine Geheimhaltungsvereinbarung.</p>
-        <span class="step-badge">EINMALIG &#183; VERTRAULICH</span>
+        <h3 id="st2h">Kennenlernen & NDA</h3>
+        <p id="st2p">Wir kl&#228;ren Ihren Bedarf und erkl&#228;ren unsere Methodik. Auf Wunsch unterzeichnen wir vorab eine Geheimhaltungsvereinbarung.</p>
+        <span class="step-badge" id="st2b">EINMALIG &#183; VERTRAULICH</span>
         <span class="step-connector">&#8594;</span>
       </div>
       <div class="step">
         <span class="step-num">03</span>
         <div class="step-icon">&#128202;</div>
-        <h3>Agent bereitet vor</h3>
-        <p>Danach l&#228;uft jeder Vorgang &#252;ber den Agenten: Angebot hochladen gen&#252;gt. Pr&#252;fung und Verhandlungsentw&#252;rfe bereitet er vor &#8211; Anfragen und Verhandlungsnachrichten an Dienstleister geben Sie frei.</p>
-        <span class="step-badge">VORBEREITET &#183; VON IHNEN FREIGEGEBEN</span>
+        <h3 id="st3h">Agent bereitet vor</h3>
+        <p id="st3p">Danach l&#228;uft jeder Vorgang &#252;ber den Agenten: Angebot hochladen gen&#252;gt. Pr&#252;fung und Verhandlungsentw&#252;rfe bereitet er vor &#8211; Anfragen und Verhandlungsnachrichten an Dienstleister geben Sie frei.</p>
+        <span class="step-badge" id="st3b">VORBEREITET &#183; VON IHNEN FREIGEGEBEN</span>
         <span class="step-connector">&#8594;</span>
       </div>
       <div class="step">
         <span class="step-num">04</span>
         <div class="step-icon">&#127942;</div>
-        <h3>Verg&#252;tung nach Ergebnis</h3>
-        <p>Unsere Verg&#252;tung ist ein Anteil an der belegten Einsparung &#8211; gemessen an Ihrem Ausgangsangebot und dem abgerechneten Betrag. Die H&#246;he vereinbaren wir im Erstgespr&#228;ch.</p>
-        <span class="step-badge">ANTEIL AN DER BELEGTEN EINSPARUNG</span>
+        <h3 id="st4h">Verg&#252;tung nach Ergebnis</h3>
+        <p id="st4p">Unsere Verg&#252;tung ist ein Anteil an der belegten Einsparung &#8211; gemessen an Ihrem Ausgangsangebot und dem abgerechneten Betrag. Die H&#246;he vereinbaren wir im Erstgespr&#228;ch.</p>
+        <span class="step-badge" id="st4b">ANTEIL AN DER BELEGTEN EINSPARUNG</span>
       </div>
     </div>
   </div>
@@ -309,7 +308,7 @@
     <span class="section-eyebrow fade-in" id="archEyebrow">Produktarchitektur</span>
     <h2 class="section-title fade-in" id="archTitle">Ein KI-Agent von der Anfrage<br>bis zur Entscheidung.</h2>
     <p class="section-sub fade-in" id="archSub">Der Agent prüft, vergleicht und bereitet Verhandlungen vor. Was nach außen geht, geben Sie frei.</p>
-    <div class="steps-grid" style="grid-template-columns:repeat(5,1fr);margin-top:48px">
+    <div class="steps-grid five" style="margin-top:48px">
       <div class="step">
         <span class="step-num">01</span>
         <div class="step-icon">&#128221;</div>
@@ -368,12 +367,12 @@
 <section class="cta-section">
   <div class="container">
     <div class="cta-box">
-      <span class="section-eyebrow">Jetzt starten</span>
-      <h2 class="section-title">Vereinbaren Sie Ihr<br>kostenloses Erstgespr&#228;ch</h2>
-      <p>Im 30-min&#252;tigen Gespr&#228;ch sehen wir uns gemeinsam an, welche Angebote sich f&#252;r eine Pr&#252;fung eignen &#8211; unverbindlich und vertraulich. Konditionen f&#252;r Pilotkunden besprechen wir dabei.</p>
+      <span class="section-eyebrow" id="cta_eb">Jetzt starten</span>
+      <h2 class="section-title" id="cta_t">Vereinbaren Sie Ihr<br>kostenloses Erstgespr&#228;ch</h2>
+      <p id="cta_p">Im 30-min&#252;tigen Gespr&#228;ch sehen wir uns gemeinsam an, welche Angebote sich f&#252;r eine Pr&#252;fung eignen &#8211; unverbindlich und vertraulich. Konditionen f&#252;r Pilotkunden besprechen wir dabei.</p>
       <div class="cta-actions">
-        <a href="mailto:info@negotiatex.ai?subject=Demo-Anfrage%20NegotiateX" class="btn-cta-main">Demo anfordern</a>
-        <a href="mailto:info@negotiatex.ai?subject=Erstgespr%C3%A4ch%20NegotiateX&body=Hallo%20NegotiateX-Team%2C%0A%0Aich%20m%C3%B6chte%20ein%20kostenloses%20Erstgespr%C3%A4ch%20vereinbaren.%0A%0AMein%20Name%3A%20%0AMein%20Unternehmen%3A%20%0AMein%20Budget%3A%20%0A%0ABitte%20schlagen%20Sie%20mir%20einen%20Termin%20vor." class="btn-cta-ghost">Erstgespr&#228;ch vereinbaren</a>
+        <a href="mailto:info@negotiatex.ai?subject=Demo-Anfrage%20NegotiateX" class="btn-cta-main" id="cta_b1">Demo anfordern</a>
+        <a href="mailto:info@negotiatex.ai?subject=Erstgespr%C3%A4ch%20NegotiateX&body=Hallo%20NegotiateX-Team%2C%0A%0Aich%20m%C3%B6chte%20ein%20kostenloses%20Erstgespr%C3%A4ch%20vereinbaren.%0A%0AMein%20Name%3A%20%0AMein%20Unternehmen%3A%20%0AMein%20Budget%3A%20%0A%0ABitte%20schlagen%20Sie%20mir%20einen%20Termin%20vor." class="btn-cta-ghost" id="cta_b2">Erstgespr&#228;ch vereinbaren</a>
       </div>
       <p style="font-size:12px;color:var(--text-dim);margin-top:20px;font-family:'DM Mono',monospace">info@negotiatex.ai</p>
     </div>
@@ -382,33 +381,33 @@
 
 <section id="preise">
   <div class="container">
-    <span class="section-eyebrow">Preismodell</span>
-    <h2 class="section-title">Verg&#252;tung nach belegter Einsparung.</h2>
-    <p class="section-sub">Wir verdienen an dem, was Sie nachweislich sparen &#8211; gemessen am Ausgangsangebot und belegt durch Angebot und Rechnung. Die H&#246;he vereinbaren wir mit Ihnen; f&#252;r die ersten Pilotkunden im Erstgespr&#228;ch.</p>
+    <span class="section-eyebrow" id="pr_eb">Preismodell</span>
+    <h2 class="section-title" id="pr_t">Verg&#252;tung nach belegter Einsparung.</h2>
+    <p class="section-sub" id="pr_s">Wir verdienen an dem, was Sie nachweislich sparen &#8211; gemessen am Ausgangsangebot und belegt durch Angebot und Rechnung. Die H&#246;he vereinbaren wir mit Ihnen; f&#252;r die ersten Pilotkunden im Erstgespr&#228;ch.</p>
     <div class="pricing-grid" style="margin-top:64px">
       <div class="pricing-card">
-        <span class="pricing-model">Erstgespr&#228;ch</span>
+        <span class="pricing-model" id="pr1m">Erstgespr&#228;ch</span>
         <div class="pricing-amount">0 &#8364;<span></span></div>
-        <p class="pricing-desc">Das 30-min&#252;tige Erstgespr&#228;ch ist kostenlos und unverbindlich. Wir kl&#228;ren, welche Angebote sich f&#252;r eine Pr&#252;fung eignen.</p>
+        <p class="pricing-desc" id="pr1d">Das 30-min&#252;tige Erstgespr&#228;ch ist kostenlos und unverbindlich. Wir kl&#228;ren, welche Angebote sich f&#252;r eine Pr&#252;fung eignen.</p>
         <ul class="pricing-features">
-          <li>Pers&#246;nliches Gespr&#228;ch mit unserem Procurement-Team</li>
-          <li>Gemeinsamer Blick auf Ihre aktuellen Angebote</li>
-          <li>Transparente Erkl&#228;rung der Methodik</li>
-          <li>Keine versteckten Kosten</li>
-          <li>Dokumente erst, wenn Sie es m&#246;chten</li>
+          <li id="pr1l1">Pers&#246;nliches Gespr&#228;ch mit unserem Procurement-Team</li>
+          <li id="pr1l2">Gemeinsamer Blick auf Ihre aktuellen Angebote</li>
+          <li id="pr1l3">Transparente Erkl&#228;rung der Methodik</li>
+          <li id="pr1l4">Keine versteckten Kosten</li>
+          <li id="pr1l5">Dokumente erst, wenn Sie es m&#246;chten</li>
         </ul>
       </div>
       <div class="pricing-card featured">
-        <span class="pricing-badge">ERFOLGSMODELL</span>
-        <span class="pricing-model">Erfolgsanteil</span>
-        <div class="pricing-amount">Anteil<span> an der belegten Einsparung</span></div>
-        <p class="pricing-desc">Grundlage ist die realisierte Einsparung: Ausgangsangebot minus abgerechneter Betrag, jeweils mit Beleg. Den Satz vereinbaren wir individuell.</p>
+        <span class="pricing-badge" id="pr2bd">ERFOLGSMODELL</span>
+        <span class="pricing-model" id="pr2m">Erfolgsanteil</span>
+        <div class="pricing-amount" id="pr2a">Anteil<span> an der belegten Einsparung</span></div>
+        <p class="pricing-desc" id="pr2d">Grundlage ist die realisierte Einsparung: Ausgangsangebot minus abgerechneter Betrag, jeweils mit Beleg. Den Satz vereinbaren wir individuell.</p>
         <ul class="pricing-features">
-          <li>Auf Wunsch NDA vor dem ersten Dokument</li>
-          <li>Pr&#252;fung von Preis, Konditionen und AGB</li>
-          <li>Verhandlungsentw&#252;rfe, die Sie freigeben</li>
-          <li>Einsparung mit Ausgangsbasis und Beleg</li>
-          <li>CSV-Export der belegten Einsparungen</li>
+          <li id="pr2l1">Auf Wunsch NDA vor dem ersten Dokument</li>
+          <li id="pr2l2">Pr&#252;fung von Preis, Konditionen und AGB</li>
+          <li id="pr2l3">Verhandlungsentw&#252;rfe, die Sie freigeben</li>
+          <li id="pr2l4">Einsparung mit Ausgangsbasis und Beleg</li>
+          <li id="pr2l5">CSV-Export der belegten Einsparungen</li>
         </ul>
       </div>
     </div>
@@ -417,27 +416,27 @@
 
 <section style="background:var(--bg-card);border-top:1px solid var(--border);border-bottom:1px solid var(--border)">
   <div class="container">
-    <span class="section-eyebrow">&#220;ber NegotiateX</span>
-    <h2 class="section-title">Expertise trifft Automatisierung</h2>
-    <p class="section-sub" style="max-width:680px">15 Jahre Erfahrung im Marketing- und Agentureinkauf stecken in der Methodik hinter NegotiateX &#8211; kombiniert mit KI-Agenten, die diese Erfahrung skalierbar machen. Kein Berater, der Folien pr&#228;sentiert: ein System, das pr&#252;ft, vergleicht und Verhandlungen vorbereitet &#8211; die Entscheidungen treffen Sie.</p>
+    <span class="section-eyebrow" id="ab_eb">&#220;ber NegotiateX</span>
+    <h2 class="section-title" id="ab_t">Expertise trifft Automatisierung</h2>
+    <p class="section-sub" style="max-width:680px" id="ab_s">15 Jahre Erfahrung im Marketing- und Agentureinkauf stecken in der Methodik hinter NegotiateX &#8211; kombiniert mit KI-Agenten, die diese Erfahrung skalierbar machen. Kein Berater, der Folien pr&#228;sentiert: ein System, das pr&#252;ft, vergleicht und Verhandlungen vorbereitet &#8211; die Entscheidungen treffen Sie.</p>
     <div style="display:flex;gap:32px;flex-wrap:wrap;margin-top:40px">
       <div>
         <div style="font-family:'DM Mono',monospace;font-size:32px;color:var(--gold);font-weight:500">15+</div>
-        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-top:4px">Jahre Procurement-Expertise</div>
+        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-top:4px" id="ab_l1">Jahre Procurement-Expertise</div>
       </div>
       <div>
         <div style="font-family:'DM Mono',monospace;font-size:32px;color:var(--gold);font-weight:500">&#10003;</div>
-        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-top:4px">Anfragen &amp; Verhandlung mit Ihrer Freigabe</div>
+        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-top:4px" id="ab_l2">Anfragen &amp; Verhandlung mit Ihrer Freigabe</div>
       </div>
       <div>
         <div style="font-family:'DM Mono',monospace;font-size:32px;color:var(--gold);font-weight:500">0 &#8364;</div>
-        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-top:4px">f&#252;r das Erstgespr&#228;ch</div>
+        <div style="font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-top:4px" id="ab_l3">f&#252;r das Erstgespr&#228;ch</div>
       </div>
     </div>
     <div style="display:flex;gap:28px;flex-wrap:wrap;margin-top:40px;padding-top:28px;border-top:1px solid var(--border)">
-      <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted)"><span>&#128274;</span> Server in Deutschland &#183; KI-Analyse &#252;ber Anthropic (<a href="/privacy" style="color:inherit">Datenschutz</a>)</div>
-      <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted)"><span>&#128196;</span> Auf Wunsch NDA vor dem ersten Dokument</div>
-      <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted)"><span>&#9989;</span> Daten jedes Kunden strikt getrennt</div>
+      <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted)" id="ab_tr1"><span>&#128274;</span> Server in Deutschland &#183; KI-Analyse &#252;ber Anthropic (<a href="/privacy" style="color:inherit">Datenschutz</a>)</div>
+      <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted)" id="ab_tr2"><span>&#128196;</span> Auf Wunsch NDA vor dem ersten Dokument</div>
+      <div style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text-muted)" id="ab_tr3"><span>&#9989;</span> Daten jedes Kunden strikt getrennt</div>
     </div>
   </div>
 </section>
@@ -451,8 +450,8 @@
     <p>E-Mail: <a href="mailto:info@negotiatex.ai">info@negotiatex.ai</a></p>
     <h3>Verantwortlich für den Inhalt nach § 18 Abs. 2 MStV</h3>
     <p>Rafael Oliveira Göpfert, Im Fichtenhain 15, 51069 Köln</p>
-    <h3>Datenschutz & Cookies</h3>
-    <p>Diese Website verwendet Cookies zur Verbesserung der Nutzererfahrung. Personenbezogene Daten werden ausschließlich zur Bearbeitung Ihrer Anfragen verwendet. Welche Dienste wir dafür einsetzen (u. a. Anthropic für die KI-Analyse), steht in der <a href="/privacy">Datenschutzerklärung</a>.</p>
+    <h3>Datenschutz</h3>
+    <p>Diese Website setzt keine Tracking- oder Werbe-Cookies; im Browser gespeichert werden nur Spracheinstellung und Anmeldung. Personenbezogene Daten werden ausschließlich zur Bearbeitung Ihrer Anfragen verwendet. Welche Dienste wir dafür einsetzen (u. a. Anthropic für die KI-Analyse), steht in der <a href="/privacy">Datenschutzerklärung</a>.</p>
     <h3>Haftungsausschluss</h3>
     <p>Die Inhalte wurden mit größtmöglicher Sorgfalt erstellt. Für Richtigkeit und Vollständigkeit kann keine Gewähr übernommen werden.</p>
     <h3>EU-Streitschlichtung</h3>
@@ -518,8 +517,55 @@ const T = {
     i5h:'Professional Services', i5p:'Beratung, Übersetzung, HR-Dienstleistungen.',
     i6h:'Alle weiteren Bereiche', i6p:'Facility, Telekommunikation und weitere Leistungen mit Angebot und Rechnung.',
     fl1:"So funktioniert's", fl2:'Branchen', fl3:'Preise', fl4:'Anmelden', fl5:'Kontakt', fl6:'Impressum',
-    cookieText:'Wir verwenden Cookies, um Ihnen die bestmögliche Nutzererfahrung zu bieten. Mit Klick auf „Akzeptieren" stimmen Sie zu.',
-    cookieBtnDecline:'Nur notwendige', cookieBtnAccept:'Akzeptieren',
+    cookieText:'Diese Seite setzt keine Tracking- oder Werbe-Cookies. Im Browser gespeichert werden nur Ihre Spracheinstellung und – nach der Anmeldung – Ihre Sitzung. <a href="/privacy">Datenschutz</a>', cookieBtnAccept:'Verstanden',
+    st_eb:'Der Ablauf',
+    st_t:'Einmal kennenlernen.<br>Danach arbeiten Sie mit dem Agenten.',
+    st_s:'Sensible Kalkulationen und Agenturangebote teilen Sie erst, wenn Sie wissen, mit wem Sie es zu tun haben. Deshalb steht ein einmaliges Kennenlerngespr&#228;ch am Anfang &#8211; jeder weitere Vorgang danach l&#228;uft &#252;ber den KI-Agenten.',
+    st1h:'Termin anfragen',
+    st1p:'&#220;ber den Button &#8222;Erstgespr&#228;ch vereinbaren&#8220; fragen Sie einen kostenlosen 30-Minuten-Termin an &#8211; unverbindlich und vertraulich.',
+    st1b:'EINMALIG &#183; KOSTENLOS',
+    st2h:'Kennenlernen & NDA',
+    st2p:'Wir kl&#228;ren Ihren Bedarf und erkl&#228;ren unsere Methodik. Auf Wunsch unterzeichnen wir vorab eine Geheimhaltungsvereinbarung.',
+    st2b:'EINMALIG &#183; VERTRAULICH',
+    st3h:'Agent bereitet vor',
+    st3p:'Danach l&#228;uft jeder Vorgang &#252;ber den Agenten: Angebot hochladen gen&#252;gt. Pr&#252;fung und Verhandlungsentw&#252;rfe bereitet er vor &#8211; Anfragen und Verhandlungsnachrichten an Dienstleister geben Sie frei.',
+    st3b:'VORBEREITET &#183; VON IHNEN FREIGEGEBEN',
+    st4h:'Verg&#252;tung nach Ergebnis',
+    st4p:'Unsere Verg&#252;tung ist ein Anteil an der belegten Einsparung &#8211; gemessen an Ihrem Ausgangsangebot und dem abgerechneten Betrag. Die H&#246;he vereinbaren wir im Erstgespr&#228;ch.',
+    st4b:'ANTEIL AN DER BELEGTEN EINSPARUNG',
+    cta_eb:'Jetzt starten',
+    cta_t:'Vereinbaren Sie Ihr<br>kostenloses Erstgespr&#228;ch',
+    cta_p:'Im 30-min&#252;tigen Gespr&#228;ch sehen wir uns gemeinsam an, welche Angebote sich f&#252;r eine Pr&#252;fung eignen &#8211; unverbindlich und vertraulich. Konditionen f&#252;r Pilotkunden besprechen wir dabei.',
+    cta_b1:'Demo anfordern',
+    cta_b2:'Erstgespr&#228;ch vereinbaren',
+    pr_eb:'Preismodell',
+    pr_t:'Verg&#252;tung nach belegter Einsparung.',
+    pr_s:'Wir verdienen an dem, was Sie nachweislich sparen &#8211; gemessen am Ausgangsangebot und belegt durch Angebot und Rechnung. Die H&#246;he vereinbaren wir mit Ihnen; f&#252;r die ersten Pilotkunden im Erstgespr&#228;ch.',
+    pr1m:'Erstgespr&#228;ch',
+    pr1d:'Das 30-min&#252;tige Erstgespr&#228;ch ist kostenlos und unverbindlich. Wir kl&#228;ren, welche Angebote sich f&#252;r eine Pr&#252;fung eignen.',
+    pr1l1:'Pers&#246;nliches Gespr&#228;ch mit unserem Procurement-Team',
+    pr1l2:'Gemeinsamer Blick auf Ihre aktuellen Angebote',
+    pr1l3:'Transparente Erkl&#228;rung der Methodik',
+    pr1l4:'Keine versteckten Kosten',
+    pr1l5:'Dokumente erst, wenn Sie es m&#246;chten',
+    pr2bd:'ERFOLGSMODELL',
+    pr2m:'Erfolgsanteil',
+    pr2a:'Anteil<span> an der belegten Einsparung</span>',
+    pr2d:'Grundlage ist die realisierte Einsparung: Ausgangsangebot minus abgerechneter Betrag, jeweils mit Beleg. Den Satz vereinbaren wir individuell.',
+    pr2l1:'Auf Wunsch NDA vor dem ersten Dokument',
+    pr2l2:'Pr&#252;fung von Preis, Konditionen und AGB',
+    pr2l3:'Verhandlungsentw&#252;rfe, die Sie freigeben',
+    pr2l4:'Einsparung mit Ausgangsbasis und Beleg',
+    pr2l5:'CSV-Export der belegten Einsparungen',
+    ab_eb:'&#220;ber NegotiateX',
+    ab_t:'Expertise trifft Automatisierung',
+    ab_s:'15 Jahre Erfahrung im Marketing- und Agentureinkauf stecken in der Methodik hinter NegotiateX &#8211; kombiniert mit KI-Agenten, die diese Erfahrung skalierbar machen. Kein Berater, der Folien pr&#228;sentiert: ein System, das pr&#252;ft, vergleicht und Verhandlungen vorbereitet &#8211; die Entscheidungen treffen Sie.',
+    ab_l1:'Jahre Procurement-Expertise',
+    ab_l2:'Anfragen &amp; Verhandlung mit Ihrer Freigabe',
+    ab_l3:'f&#252;r das Erstgespr&#228;ch',
+    ab_tr1:'<span>&#128274;</span> Server in Deutschland &#183; KI-Analyse &#252;ber Anthropic (<a href="/privacy" style="color:inherit">Datenschutz</a>)',
+    ab_tr2:'<span>&#128196;</span> Auf Wunsch NDA vor dem ersten Dokument',
+    ab_tr3:'<span>&#9989;</span> Daten jedes Kunden strikt getrennt',
   },
   en: {
     title:'NegotiateX.ai — Check and negotiate quotes for marketing and agency services',
@@ -559,8 +605,55 @@ const T = {
     i5h:'Professional Services', i5p:'Consulting, translation, HR services.',
     i6h:'All other categories', i6p:'Facility, telecom and other services with a quote and an invoice.',
     fl1:'How it works', fl2:'Industries', fl3:'Pricing', fl4:'Sign in', fl5:'Contact', fl6:'Imprint',
-    cookieText:'We use cookies to provide the best experience. By clicking "Accept" you agree.',
-    cookieBtnDecline:'Essential only', cookieBtnAccept:'Accept',
+    cookieText:'This site uses no tracking or advertising cookies. Your browser only stores your language setting and – after sign-in – your session. <a href="/privacy">Privacy</a>', cookieBtnAccept:'Got it',
+    st_eb:'How it works',
+    st_t:'Get to know us once.<br>Then work with the agent.',
+    st_s:'You share sensitive calculations and agency quotes only once you know who you are dealing with. That is why we start with one introductory call – after that, every request runs through the AI agent.',
+    st1h:'Request a call',
+    st1p:'Use the “Book intro call” button to request a free 30-minute call – no obligation, confidential.',
+    st1b:'ONCE · FREE',
+    st2h:'Introduction &amp; NDA',
+    st2p:'We clarify your needs and explain our method. On request, we sign a non-disclosure agreement first.',
+    st2b:'ONCE · CONFIDENTIAL',
+    st3h:'The agent prepares',
+    st3p:'After that, every request runs through the agent: uploading a quote is enough. It prepares the review and the negotiation drafts – you approve requests and negotiation messages to suppliers.',
+    st3b:'PREPARED · APPROVED BY YOU',
+    st4h:'Fee based on results',
+    st4p:'Our fee is a share of documented savings – measured against your initial quote and the invoiced amount. We agree the rate in the intro call.',
+    st4b:'SHARE OF DOCUMENTED SAVINGS',
+    cta_eb:'Get started',
+    cta_t:'Book your<br>free intro call',
+    cta_p:'In a 30-minute call we look at which quotes are suitable for a review – no obligation, confidential. We also discuss terms for pilot customers.',
+    cta_b1:'Request a demo',
+    cta_b2:'Book intro call',
+    pr_eb:'Pricing',
+    pr_t:'Paid on documented savings.',
+    pr_s:'We earn on what you demonstrably save – measured against the initial quote and evidenced by quote and invoice. We agree the rate with you; for the first pilot customers in the intro call.',
+    pr1m:'Intro call',
+    pr1d:'The 30-minute intro call is free and without obligation. We clarify which quotes are suitable for a review.',
+    pr1l1:'Personal conversation with our procurement team',
+    pr1l2:'A joint look at your current quotes',
+    pr1l3:'Transparent explanation of the method',
+    pr1l4:'No hidden costs',
+    pr1l5:'Documents only when you want',
+    pr2bd:'SUCCESS MODEL',
+    pr2m:'Success share',
+    pr2a:'Share<span> of documented savings</span>',
+    pr2d:'Based on realised savings: initial quote minus invoiced amount, each with evidence. The rate is agreed individually.',
+    pr2l1:'NDA before the first document, on request',
+    pr2l2:'Check of price, terms and T&amp;Cs',
+    pr2l3:'Negotiation drafts you approve',
+    pr2l4:'Savings with baseline and evidence',
+    pr2l5:'CSV export of documented savings',
+    ab_eb:'About NegotiateX',
+    ab_t:'Expertise meets automation',
+    ab_s:'15 years of experience in marketing and agency procurement are built into the method behind NegotiateX – combined with AI agents that make this experience scalable. Not a consultant presenting slides: a system that checks, compares and prepares negotiations – you make the decisions.',
+    ab_l1:'Years of procurement expertise',
+    ab_l2:'Requests &amp; negotiation with your approval',
+    ab_l3:'for the intro call',
+    ab_tr1:'<span>&#128274;</span> Servers in Germany &#183; AI analysis via Anthropic (<a href="/privacy" style="color:inherit">privacy</a>)',
+    ab_tr2:'<span>&#128196;</span> NDA before the first document, on request',
+    ab_tr3:'<span>&#9989;</span> Each customer’s data strictly separated',
   }
 };
 
@@ -579,18 +672,15 @@ function setLang(l) {
   document.documentElement.lang = l;
   const simple = ['heroEyebrow','heroSub','heroCta1','heroCta2','stat1','stat2','stat3',
     'navLogin','navCta','nl1','nl5','nl2','nl3','nl4',
-    'stepsEyebrow','stepsSub','s1h','s1p','s2h','s2p','s3h','s3p','s4h','s4p','s4badge',
     'benchEyebrow','benchSub','ba1','ba2','bb1','bb2','bc1','bc2','bvTitle',
     'archEyebrow','archSub','a1h','a1p','a2h','a2p','a3h','a3p','a4h','a4p','a4badge','a5h','a5p',
     'bl1','bs1','bl2','bs2','bl3','bs3','bl4','bs4','lg1','lg2','lg3',
     'indEyebrow','indSub','i1h','i1p','i2h','i2p','i3h','i3p','i4h','i4p','i5h','i5p','i6h','i6p',
-    'ctaEyebrow','ctaSub','ctaBtn1','ctaBtn2',
-    'pricingEyebrow','pricingSub','pm1','pm1s','pm1d','pm2b','pm2','pm2s','pm2d',
-    'fl1','fl2','fl3','fl4','fl5','fl6','cookieText','cookieBtnDecline','cookieBtnAccept',
-    'demoLabel','st0','st1','st2','st3','st4'];
+    'fl1','fl2','fl3','fl4','fl5','fl6','cookieText','cookieBtnAccept',
+    'demoLabel','st0','st1','st2','st3','st4',
+    'st_eb','st_t','st_s','st1h','st1p','st1b','st2h','st2p','st2b','st3h','st3p','st3b','st4h','st4p','st4b','cta_eb','cta_t','cta_p','cta_b1','cta_b2','pr_eb','pr_t','pr_s','pr1m','pr1d','pr1l1','pr1l2','pr1l3','pr1l4','pr1l5','pr2bd','pr2m','pr2a','pr2d','pr2l1','pr2l2','pr2l3','pr2l4','pr2l5','ab_eb','ab_t','ab_s','ab_l1','ab_l2','ab_l3','ab_tr1','ab_tr2','ab_tr3'];
   simple.forEach(id => { const el = document.getElementById(id); if (el && t[id]!==undefined) el.innerHTML = t[id]; });
-  ['heroH1','stepsTitle','benchTitle','archTitle','indTitle','ctaTitle','pricingTitle'].forEach(id => { const el = document.getElementById(id); if (el && t[id]) el.innerHTML = t[id]; });
-  ['pm1f','pm2f'].forEach((id,i) => { const el = document.getElementById(id); const key = i===0?'pm1f':'pm2f'; if (el && t[key]) el.innerHTML = t[key].map(f=>`<li>${f}</li>`).join(''); });
+  ['heroH1','benchTitle','archTitle','indTitle'].forEach(id => { const el = document.getElementById(id); if (el && t[id]) el.innerHTML = t[id]; });
   if (demoTimerStarted) startDemoLoop();
 }
 setLang(lang);
@@ -687,7 +777,6 @@ function animateBars() {
 }
 
 function acceptCookies() { localStorage.setItem('nx_cookie_consent','accepted'); document.getElementById('cookieBanner').classList.add('hidden'); }
-function declineCookies() { localStorage.setItem('nx_cookie_consent','declined'); document.getElementById('cookieBanner').classList.add('hidden'); }
 if (localStorage.getItem('nx_cookie_consent')) document.getElementById('cookieBanner').classList.add('hidden');
 
 function showImpressum() {

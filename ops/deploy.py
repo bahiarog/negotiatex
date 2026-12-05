@@ -170,7 +170,7 @@ done""", stdin=(paths + "\n").encode())
             info.size, info.mode, info.mtime = len(local[f]), 0o644, int(time.time())
             tar.addfile(info, io.BytesIO(local[f]))
     remote(f"""tar -xzf - -C / --no-same-owner
-{''.join(f'docker cp {target(f)} {NGINX}:{target(f)}' + chr(10) for f in web)}echo ok""", stdin=buf.getvalue())
+{''.join(f'docker exec {NGINX} mkdir -p {os.path.dirname(target(f))} && docker cp {target(f)} {NGINX}:{target(f)}' + chr(10) for f in web)}echo ok""", stdin=buf.getvalue())
 
     ok = True
     if backend:
