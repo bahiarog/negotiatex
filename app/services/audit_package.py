@@ -454,6 +454,35 @@ async def _build(db, p, requested_by, tenant, full, z: _Zip) -> dict:
         "nachweis_abrechnung": project_invoice_evidence(p),
         "dienstleister": [{"name": c.company_name, "status": _j(c.status), "quelle": c.source_url} for c in cands]}))
     z.add("ergebnis.json", _dump(await compute_result(db, p, tenant)))
+    from models_projects import SupplierMasterEvent
+    from models_v2 import SupplierV2
+    from services.supplier_master import supplier_dict
+    master = []
+    for c in cands:
+        if c.existing_supplier_id and (c.id in {o.supplier_candidate_id for o in offers if o.id == p.awarded_offer_id}):
+            s = (await db.execute(select(SupplierV2).where(SupplierV2.id == c.existing_supplier_id,
+                                                           SupplierV2.tenant_id == tid))).scalar_one_or_none()
+            if s is None:
+                continue
+            ev = await q(select(SupplierMasterEvent).where(
+                SupplierMasterEvent.supplier_id == s.id, SupplierMasterEvent.tenant_id == tid,
+                (SupplierMasterEvent.project_id == p.id) | (SupplierMasterEvent.project_id.is_(None)))
+                .order_by(SupplierMasterEvent.created_at))
+            extra = set()
+            for x in [e.actor for e in ev] + [s.bank_data_entered_by, s.bank_data_verified_by]:
+                if x and str(x) not in names:
+                    try:
+                        extra.add(uuid.UUID(str(x)))
+                    except ValueError:
+                        pass
+            if extra:
+                for r in (await db.execute(select(User.id, User.name, User.email).where(User.id.in_(extra)))).all():
+                    names[str(r.id)] = f"{r.name or ''} <{r.email}>".strip()
+            master.append({**supplier_dict(s), "bank_data_entered_by": who(s.bank_data_entered_by),
+                           "bank_data_verified_by": who(s.bank_data_verified_by),
+                           "protokoll": [{**_row(e, ["created_at", "action", "field", "old_value", "new_value", "note",
+                                                     "project_id"]), "akteur": who(e.actor)} for e in ev]})
+    z.add("lieferantenstamm.json", _dump(master))
     changes = await q(select(TenantModeChange).where(TenantModeChange.tenant_id == tid).order_by(desc(TenantModeChange.created_at)))
     z.add("betrieb.json", _dump({
         "mandant_produktiv": bool(getattr(tenant, "live_mode", False)), "vorhaben_auf_test": bool(p.force_test),

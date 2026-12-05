@@ -170,3 +170,20 @@ class TenantModeChange(Base):
     changed_by = Column(String(100), nullable=False)    # Nutzer-ID
     changed_by_email = Column(String(255), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
+
+
+class SupplierMasterEvent(Base):
+    """NX-035: Protokoll des Lieferantenstamms (Uebernahme aus Stammblatt, Abweichungen, Bankdaten eingetragen/
+    bestaetigt). IBAN nur maskiert. Fuer die Anwendung nur anlegbar (migrations/supplier_master.sql)."""
+    __tablename__ = "supplier_master_events"
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    supplier_id = Column(UUID(as_uuid=True), ForeignKey("suppliers_v2.id", ondelete="CASCADE"), nullable=False, index=True)
+    project_id = Column(UUID(as_uuid=True), ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
+    action = Column(String(40), nullable=False)   # created | field_filled | field_conflict | bank_changed | bank_name_changed | bank_verified
+    field = Column(String(60), nullable=True)
+    old_value = Column(String(500), nullable=True)
+    new_value = Column(String(500), nullable=True)
+    note = Column(Text, nullable=True)
+    actor = Column(String(100), nullable=False)
+    created_at = Column(DateTime, server_default=func.now(), nullable=False)

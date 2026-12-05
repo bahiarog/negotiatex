@@ -123,6 +123,11 @@ class SupplierV2(Base):
     bank_name = Column(String(255))
     bank_data_verified = Column(Boolean, default=False)
     bank_data_verified_at = Column(DateTime, nullable=True)
+    # NX-035: Vier-Augen-Prinzip -- wer eingetragen hat, kann nicht bestaetigen (services/supplier_master.py)
+    bank_data_entered_by = Column(String(100), nullable=True)
+    bank_data_entered_at = Column(DateTime, nullable=True)
+    bank_data_verified_by = Column(String(100), nullable=True)
+    bank_data_editors = Column(JSON, nullable=True)   # alle, die IBAN/BIC seit der letzten Bestaetigung geaendert haben
 
 
 class Case(Base):
