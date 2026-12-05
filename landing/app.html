@@ -620,6 +620,7 @@ function tabOverview(box, d, ws) {
   </div></div>`;
   const $ = s => document.getElementById(s);
   if ($('inv')) $('inv').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { clearErrors(); const ev = await evidencePayload(p.id, 'invoice', $('inv'), 'inv-e'); await api(`/projects/${p.id}/invoice`, { json: { amount: $('inv-a').value, ...ev } }); toast('Betrag erfasst'); reloadProject(); }); };
+  window.__nxViewer = v;
   if ($('sm')) loadSupplierMaster(p, $('sm'));
   if ($('p-cancel')) $('p-cancel').onclick = e => { if (confirm('Vorhaben abbrechen? Offene Entwürfe werden verworfen.')) busy(e.target, async () => { await api(`/projects/${p.id}/cancel`, { method: 'POST' }); reloadProject(); }); };
   if ($('p-arch')) $('p-arch').onclick = e => busy(e.target, async () => { await api(`/projects/${p.id}/archive${p.archived_at ? '?restore=true' : ''}`, { method: 'POST' }); toast(p.archived_at ? 'Wiederhergestellt' : 'Archiviert'); reloadProject(); });
@@ -631,7 +632,13 @@ const SM_ACTION = { created: 'Stammsatz angelegt', field_filled: 'Übernommen', 
 async function loadSupplierMaster(p, box) {
   let m;
   try { m = await api(`/projects/${p.id}/supplier-master`); }
-  catch (e) { box.innerHTML = `<span class="dim">${esc(e.message)}</span>`; return; }
+  catch (e) {
+    const canCreate = e.status === 404 && window.__nxViewer && (window.__nxViewer.procurement || window.__nxViewer.admin);
+    box.innerHTML = `<span class="dim">${esc(e.message)}</span>${canCreate ? '<div style="margin-top:8px"><button class="btn sm" id="sm-c">Stammsatz anlegen</button></div>' : ''}`;
+    const c = box.querySelector('#sm-c');
+    if (c) c.onclick = () => busy(c, async () => { await api(`/projects/${p.id}/supplier-master`, { method: 'POST' }); toast('Stammdaten übernommen'); loadSupplierMaster(p, box); });
+    return;
+  }
   const row = (k, val) => `<div>${k}</div><div>${val ? esc(val) : '<span class="na">—</span>'}</div>`;
   const conflicts = m.events.filter(e => e.action === 'field_conflict');
   const bankState = !m.iban_masked ? '<span class="tag">keine Bankdaten</span>'
@@ -646,9 +653,9 @@ async function loadSupplierMaster(p, box) {
         <input id="sm-vn" type="text" maxlength="500" placeholder="z. B. telefonisch beim Dienstleister rückbestätigt am …">
         <div style="margin-top:8px"><button class="btn sm pri">Bankdaten bestätigen</button></div></form>` : ''}
     ${m.can_edit_bank ? `<details style="margin-top:12px"><summary class="dim">Bankdaten ${m.iban_masked ? 'ändern' : 'eintragen'}</summary>
-      <form id="sm-b"><label class="f" for="sm-iban">IBAN</label><input id="sm-iban" type="text" data-field="iban" autocomplete="off">
-        <label class="f" for="sm-bic">BIC</label><input id="sm-bic" type="text" data-field="bic" autocomplete="off">
-        <label class="f" for="sm-bn">Bank</label><input id="sm-bn" type="text">
+      <form id="sm-b"><label class="f" for="sm-iban">IBAN (vollständig neu eingeben)</label><input id="sm-iban" type="text" data-field="iban" autocomplete="off">
+        <label class="f" for="sm-bic">BIC</label><input id="sm-bic" type="text" data-field="bic" autocomplete="off" value="${esc(m.bic || '')}">
+        <label class="f" for="sm-bn">Bank</label><input id="sm-bn" type="text" value="${esc(m.bank_name || '')}">
         <div class="hint">Bankdaten nie aus einer E-Mail übernehmen. Nach dem Speichern muss eine zweite Person bestätigen.</div>
         <div style="margin-top:8px"><button class="btn sm">Speichern</button></div></form></details>` : ''}
     ${m.events.length ? `<details style="margin-top:12px"><summary class="dim">Protokoll (${m.events.length})</summary><ul class="list">${m.events.map(e => `<li><div><b>${esc(SM_ACTION[e.action] || e.action)}</b>${e.field ? ' · ' + esc(e.field) : ''}${e.new ? ' · ' + esc(e.new) : ''}<div class="dim">${dateDe(e.at)} · ${esc(e.actor || '')}${e.note ? ' · ' + esc(e.note) : ''}</div></div></li>`).join('')}</ul></details>` : ''}`;
@@ -658,7 +665,8 @@ async function loadSupplierMaster(p, box) {
     toast('Bankdaten gespeichert – eine zweite Person muss bestätigen'); loadSupplierMaster(p, box); }); };
   const vf = box.querySelector('#sm-v');
   if (vf) vf.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
-    await api(`/projects/${p.id}/supplier-master/bank/verify`, { json: { note: box.querySelector('#sm-vn').value || null } });
+    await api(`/projects/${p.id}/supplier-master/bank/verify`, { json: { note: box.querySelector('#sm-vn').value || null,
+      expected_iban_masked: m.iban_masked, expected_entered_at: m.bank_data_entered_at } });
     toast('Bankdaten bestätigt'); loadSupplierMaster(p, box); }); };
 }
 

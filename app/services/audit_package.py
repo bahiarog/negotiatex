@@ -464,9 +464,20 @@ async def _build(db, p, requested_by, tenant, full, z: _Zip) -> dict:
                                                            SupplierV2.tenant_id == tid))).scalar_one_or_none()
             if s is None:
                 continue
-            ev = await q(select(SupplierMasterEvent).where(SupplierMasterEvent.supplier_id == s.id,
-                                                           SupplierMasterEvent.tenant_id == tid)
-                         .order_by(SupplierMasterEvent.created_at))
+            ev = await q(select(SupplierMasterEvent).where(
+                SupplierMasterEvent.supplier_id == s.id, SupplierMasterEvent.tenant_id == tid,
+                (SupplierMasterEvent.project_id == p.id) | (SupplierMasterEvent.project_id.is_(None)))
+                .order_by(SupplierMasterEvent.created_at))
+            extra = set()
+            for x in [e.actor for e in ev] + [s.bank_data_entered_by, s.bank_data_verified_by]:
+                if x and str(x) not in names:
+                    try:
+                        extra.add(uuid.UUID(str(x)))
+                    except ValueError:
+                        pass
+            if extra:
+                for r in (await db.execute(select(User.id, User.name, User.email).where(User.id.in_(extra)))).all():
+                    names[str(r.id)] = f"{r.name or ''} <{r.email}>".strip()
             master.append({**supplier_dict(s), "bank_data_entered_by": who(s.bank_data_entered_by),
                            "bank_data_verified_by": who(s.bank_data_verified_by),
                            "protokoll": [{**_row(e, ["created_at", "action", "field", "old_value", "new_value", "note",

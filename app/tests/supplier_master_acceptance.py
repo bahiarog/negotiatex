@@ -45,6 +45,9 @@ class FakeDB:
             if getattr(x, "id", None) is None:
                 x.id = uuid.uuid4()
 
+    async def refresh(self, _obj, **_kw):
+        return None
+
     async def execute(self, _q):
         e = self.existing
         return types.SimpleNamespace(scalar_one_or_none=lambda: e, scalars=lambda: types.SimpleNamespace(first=lambda: e))
@@ -101,6 +104,42 @@ async def main_async():
     check("Leere Felder gefuellt", (existing.vat_id, existing.employee_count), ("DE123456789", 25))
     check("Abweichung nicht ueberschrieben", (existing.legal_form, [c["feld"] for c in res["conflicts"]]), ("AG", ["Rechtsform"]))
     check("Kein neuer Stammsatz", res["created"], False)
+
+    # Werte aus dem oeffentlichen Formular: Laenge begrenzen, Mitarbeiterzahl robust
+    check("Mitarbeiter '10-20' -> 10", sm._employees("10-20"), 10)
+    check("Mitarbeiter '25 (Stand 2024)' -> 25", sm._employees("25 (Stand 2024)"), 25)
+    check("Mitarbeiter '1.200' -> 1200", sm._employees("1.200"), 1200)
+    check("Mitarbeiter unplausibel -> None", sm._employees("3000000000000"), None)
+    fresh = supplier(legal_form=None)
+    cand2 = types.SimpleNamespace(existing_supplier_id=fresh.id, contact_email=None, company_name="X", contact_name=None,
+                                  service_match_note=None, public_address=None,
+                                  stammblatt_json={"rechtsform": {"value": "Gesellschaft mit beschränkter Haftung & Co. Kommanditgesellschaft"}})
+    await sm.transfer_on_award(FakeDB(fresh), proj, cand2, "u1")
+    check("Rechtsform auf Spaltenlaenge begrenzt", len(fresh.legal_form), 50)
+
+    # BIC-Aenderung durch B uebertraegt die Eintragung nicht: A bleibt ausgeschlossen
+    s2, db2 = supplier(), FakeDB()
+    await sm.set_bank_data(db2, s2, "DE89370400440532013000", None, None, "A")
+    await sm.set_bank_data(db2, s2, "DE89370400440532013000", "COBADEFFXXX", None, "B")
+    for who_ in ("A", "B"):
+        try:
+            await sm.verify_bank_data(db2, s2, who_)
+            check(f"{who_} (hat geaendert) kann nicht bestaetigen", "bestaetigt", 409)
+        except HTTPException as e:
+            check(f"{who_} (hat geaendert) kann nicht bestaetigen", e.status_code, 409)
+    try:
+        await sm.verify_bank_data(db2, s2, "C", expected_iban_masked="DE02 **** 2051")
+        check("Bestaetigung eines veralteten Stands abgelehnt", "bestaetigt", 409)
+    except HTTPException as e:
+        check("Bestaetigung eines veralteten Stands abgelehnt", e.status_code, 409)
+    await sm.verify_bank_data(db2, s2, "C", expected_iban_masked=sm.mask_iban(s2.iban),
+                              expected_entered_at=s2.bank_data_entered_at.isoformat())
+    check("Dritte Person bestaetigt aktuellen Stand", s2.bank_data_verified, True)
+
+    # Altbestand: dieselbe IBAN erneut eintragen ist eine Eintragung
+    old = supplier(iban="DE89370400440532013000")
+    changed = await sm.set_bank_data(FakeDB(), old, "DE89370400440532013000", None, None, "A")
+    check("Altbestand erneut eingetragen", (changed, old.bank_data_entered_by), (True, "A"))
 
 
 def main():

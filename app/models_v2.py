@@ -127,6 +127,7 @@ class SupplierV2(Base):
     bank_data_entered_by = Column(String(100), nullable=True)
     bank_data_entered_at = Column(DateTime, nullable=True)
     bank_data_verified_by = Column(String(100), nullable=True)
+    bank_data_editors = Column(JSON, nullable=True)   # alle, die IBAN/BIC seit der letzten Bestaetigung geaendert haben
 
 
 class Case(Base):

@@ -1607,29 +1607,38 @@ async def _transfer_master_data(db: AsyncSession, p: Project, winner: SupplierCa
     """NX-035: Stammdaten des beauftragten Dienstleisters in den Lieferantenstamm uebernehmen. Ein Fehler dabei
     verhindert den Zuschlag nicht; er steht dann im Zeitstrahl."""
     from services.supplier_master import transfer_on_award
+    winner_name = winner.company_name   # vor dem SAVEPOINT sichern: ein Rollback laesst geaenderte Objekte verfallen
     try:
         async with db.begin_nested():
             res = await transfer_on_award(db, p, winner, uid)
     except Exception:
         logger.exception("NX-035: Stammdatenuebernahme fehlgeschlagen (Vorhaben %s)", p.id)
-        await add_event(db, p, "master_data", "Stammdaten konnten nicht übernommen werden",
-                        "Bitte im Lieferantenstamm prüfen.", actor="agent", customer_visible=False)
+        await db.refresh(winner)
+        await add_event(db, p, "master_data", f"Stammdaten von {winner_name} konnten nicht übernommen werden",
+                        "Bitte im Lieferantenstamm anlegen („Stammsatz anlegen“).", actor="agent", customer_visible=False)
         return
     parts = [f"Übernommen: {', '.join(res['filled'])}" if res["filled"] else "Keine neuen Angaben aus dem Stammblatt"]
     if res["conflicts"]:
         parts.append("Abweichungen zur Prüfung: " + ", ".join(c["feld"] for c in res["conflicts"]))
     await add_event(db, p, "master_data",
-                    f"Lieferantenstamm {'angelegt' if res['created'] else 'aktualisiert'}: {winner.company_name}",
+                    f"Lieferantenstamm {'angelegt' if res['created'] else 'aktualisiert'}: {winner_name}",
                     " · ".join(parts) + " · Bankdaten bestätigt eine zweite Person.", actor="agent")
+
+
+async def _awarded_candidate(db: AsyncSession, p: Project) -> SupplierCandidate:
+    if not p.awarded_offer_id:
+        raise HTTPException(400, "Den Lieferantenstamm gibt es nach der Beauftragung.")
+    cand = (await db.execute(select(SupplierCandidate).join(RFQOffer, RFQOffer.supplier_candidate_id == SupplierCandidate.id)
+                             .where(RFQOffer.id == p.awarded_offer_id, SupplierCandidate.tenant_id == p.tenant_id))).scalar_one_or_none()
+    if cand is None:
+        raise HTTPException(404, "Beauftragter Dienstleister nicht gefunden.")
+    return cand
 
 
 async def _awarded_master(db: AsyncSession, p: Project):
     from models_v2 import SupplierV2
-    if not p.awarded_offer_id:
-        raise HTTPException(400, "Den Lieferantenstamm gibt es nach der Beauftragung.")
-    cand = (await db.execute(select(SupplierCandidate).join(RFQOffer, RFQOffer.supplier_candidate_id == SupplierCandidate.id)
-                             .where(RFQOffer.id == p.awarded_offer_id))).scalar_one_or_none()
-    if cand is None or not cand.existing_supplier_id:
+    cand = await _awarded_candidate(db, p)
+    if not cand.existing_supplier_id:
         raise HTTPException(404, "Für den beauftragten Dienstleister gibt es noch keinen Stammsatz.")
     s = (await db.execute(select(SupplierV2).where(SupplierV2.id == cand.existing_supplier_id,
                                                    SupplierV2.tenant_id == p.tenant_id))).scalar_one_or_none()
@@ -1646,26 +1655,41 @@ def _require_master_editor(access: Access):
 @router.get("/{project_id}/supplier-master")
 async def get_supplier_master(project_id: str, access: Access = Depends(get_access), db: AsyncSession = Depends(get_db)):
     from models_projects import SupplierMasterEvent
-    from services.supplier_master import supplier_dict
+    from services.supplier_master import LABELS, supplier_dict
     if not (access.workspace or access.can_decide):
         raise HTTPException(403, "Kein Zugriff auf den Lieferantenstamm.")
     p = await _get_project(project_id, access, db)
     s = await _awarded_master(db, p)
-    ev = (await db.execute(select(SupplierMasterEvent).where(SupplierMasterEvent.supplier_id == s.id,
-                                                             SupplierMasterEvent.tenant_id == p.tenant_id)
-                           .order_by(desc(SupplierMasterEvent.created_at)).limit(100))).scalars().all()
+    q = select(SupplierMasterEvent).where(SupplierMasterEvent.supplier_id == s.id, SupplierMasterEvent.tenant_id == p.tenant_id)
+    if not access.workspace:   # Kundin: nur Eintraege dieses Vorhabens (und allgemeine Bankdaten-Eintraege)
+        q = q.where((SupplierMasterEvent.project_id == p.id) | (SupplierMasterEvent.project_id.is_(None)))
+    ev = (await db.execute(q.order_by(desc(SupplierMasterEvent.created_at)).limit(100))).scalars().all()
     names = {str(k): v for k, v in (await _user_names(db, [_uuid_or_none(e.actor) for e in ev]
                               + [_uuid_or_none(s.bank_data_entered_by), _uuid_or_none(s.bank_data_verified_by)])).items()}
     d = supplier_dict(s)
     d["bank_data_entered_by_name"] = names.get(s.bank_data_entered_by) if s.bank_data_entered_by else None
     d["bank_data_verified_by_name"] = names.get(s.bank_data_verified_by) if s.bank_data_verified_by else None
+    me = str(access.user.id)
     d["can_verify"] = bool((access.procurement or access.admin) and s.iban and not s.bank_data_verified
-                           and s.bank_data_entered_by and s.bank_data_entered_by != str(access.user.id))
+                           and s.bank_data_entered_by and s.bank_data_entered_by != me
+                           and me not in [str(x) for x in (s.bank_data_editors or [])])
     d["can_edit_bank"] = bool(access.procurement or access.admin)
-    d["events"] = [{"at": e.created_at.isoformat() if e.created_at else None, "action": e.action, "field": e.field,
+    d["events"] = [{"at": e.created_at.isoformat() if e.created_at else None, "action": e.action,
+                    "field": LABELS.get(e.field, "IBAN" if e.field == "iban" else e.field),
                     "old": e.old_value, "new": e.new_value, "note": e.note,
                     "actor": names.get(e.actor) or e.actor} for e in ev]
     return d
+
+
+@router.post("/{project_id}/supplier-master")
+async def create_supplier_master(project_id: str, access: Access = Depends(get_access), db: AsyncSession = Depends(get_db)):
+    """Stammdaten des beauftragten Dienstleisters nachtraeglich uebernehmen (Einkauf/Administration)."""
+    _require_master_editor(access)
+    p = await _get_project(project_id, access, db)
+    cand = await _awarded_candidate(db, p)
+    await _transfer_master_data(db, p, cand, str(access.user.id))
+    await db.commit()
+    return await get_supplier_master(project_id, access, db)
 
 
 class BankPayload(BaseModel):
@@ -1676,6 +1700,8 @@ class BankPayload(BaseModel):
 
 class BankVerifyPayload(BaseModel):
     note: Optional[str] = None
+    expected_iban_masked: Optional[str] = None   # der in der Ansicht gezeigte Stand (Bindung der Bestaetigung)
+    expected_entered_at: Optional[str] = None
 
 
 @router.put("/{project_id}/supplier-master/bank")
@@ -1686,7 +1712,9 @@ async def put_supplier_bank(project_id: str, payload: BankPayload, access: Acces
     _require_master_editor(access)
     p = await _get_project(project_id, access, db)
     s = await _awarded_master(db, p)
-    changed = await set_bank_data(db, s, payload.iban, payload.bic, payload.bank_name, str(access.user.id), p.id)
+    changed = await set_bank_data(db, s, payload.iban, payload.bic if payload.bic is not None else s.bic,
+                                  payload.bank_name if payload.bank_name is not None else s.bank_name,
+                                  str(access.user.id), p.id)
     if changed:
         await add_event(db, p, "master_data", f"Bankdaten eingetragen: {s.name}",
                         "Noch nicht bestätigt – eine zweite Person muss prüfen.", actor=str(access.user.id),
@@ -1703,7 +1731,8 @@ async def verify_supplier_bank(project_id: str, payload: BankVerifyPayload, acce
     _require_master_editor(access)
     p = await _get_project(project_id, access, db)
     s = await _awarded_master(db, p)
-    await verify_bank_data(db, s, str(access.user.id), payload.note, p.id)
+    await verify_bank_data(db, s, str(access.user.id), payload.note, p.id,
+                           payload.expected_iban_masked, payload.expected_entered_at)
     await add_event(db, p, "master_data", f"Bankdaten bestätigt (Vier-Augen-Prinzip): {s.name}",
                     payload.note, actor=str(access.user.id), customer_visible=False)
     await db.commit()

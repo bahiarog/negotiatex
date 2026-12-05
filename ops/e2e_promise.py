@@ -318,9 +318,9 @@ async def run(ctx):
                                                  "AND status = 'draft'"), {"t": tenant_id})).scalar()
         # ---- Lieferantenstamm (NX-035) ----
         sm = await call("GET", f"/projects/{pid}/supplier-master", he)
-        check("Stammdaten", "Nach Zuschlag in den Lieferantenstamm uebernommen, Abweichung nicht ueberschrieben",
-              sm.get("vat_id") == "DE123456789" and sm.get("legal_form") == "GmbH" and sm.get("name") == "E2E Filmstudio"
-              and any(e["action"] == "field_conflict" for e in sm.get("events") or []),
+        check("Stammdaten", "Nach Zuschlag in den Lieferantenstamm uebernommen (Firmenname, Rechtsform, USt-IdNr.)",
+              sm.get("vat_id") == "DE123456789" and sm.get("legal_form") == "GmbH" and sm.get("name") == "E2E Filmstudio GmbH"
+              and any(e["action"] == "created" for e in sm.get("events") or []),
               f"{sm.get('vat_id')}/{sm.get('legal_form')}/{sm.get('name')}")
         r1 = await cl.put(f"/api/v1/projects/{pid}/supplier-master/bank", headers=he, json={"iban": "DE89370400440532013001"})
         r2 = await cl.put(f"/api/v1/projects/{pid}/supplier-master/bank", headers=hk, json={"iban": "DE89370400440532013000"})
@@ -329,9 +329,14 @@ async def run(ctx):
         await call("PUT", f"/projects/{pid}/supplier-master/bank", he, json={"iban": "DE89 3704 0044 0532 0130 00", "bic": "COBADEFFXXX"})
         r3 = await cl.post(f"/api/v1/projects/{pid}/supplier-master/bank/verify", headers=he, json={})
         check("Stammdaten", "Vier-Augen-Prinzip: wer eintraegt, kann nicht bestaetigen", r3.status_code == 409, str(r3.status_code))
-        sm = await call("POST", f"/projects/{pid}/supplier-master/bank/verify", hp, json={"note": "E2E rueckbestaetigt"})
-        check("Stammdaten", "Zweite Person bestaetigt; Protokoll nur mit maskierter IBAN",
-              sm.get("bank_data_verified") is True and any(e["action"] == "bank_verified" for e in sm.get("events") or [])
+        cur = await call("GET", f"/projects/{pid}/supplier-master", hp)
+        r4 = await cl.post(f"/api/v1/projects/{pid}/supplier-master/bank/verify", headers=hp,
+                           json={"expected_iban_masked": "DE02 **** 2051"})
+        sm = await call("POST", f"/projects/{pid}/supplier-master/bank/verify", hp,
+                        json={"note": "E2E rueckbestaetigt", "expected_iban_masked": cur.get("iban_masked"),
+                              "expected_entered_at": cur.get("bank_data_entered_at")})
+        check("Stammdaten", "Zweite Person bestaetigt den angezeigten Stand; veralteter Stand abgelehnt; IBAN nur maskiert",
+              r4.status_code == 409 and sm.get("bank_data_verified") is True and any(e["action"] == "bank_verified" for e in sm.get("events") or [])
               and "0532013000" not in json.dumps(sm), f"{sm.get('bank_data_verified')} {sm.get('iban_masked')}")
         check("Zuschlag", "Zusage nur als Entwurf (keine Mail ohne Freigabe)",
               len(mails_to(SUPPLIER)) == before and award_drafts == 1, f"{award_drafts} Entwurf")

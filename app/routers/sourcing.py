@@ -1128,7 +1128,7 @@ async def update_bank_data(
     zurueck auf False -- unabhaengig davon, ob vorher schon einmal verifiziert
     wurde. Der Datensatz ist danach fuer Zahlungszwecke erst wieder
     nutzbar, nachdem /bank-data/verify erneut explizit aufgerufen wurde."""
-    from services.supplier_master import set_bank_data
+    from services.supplier_master import mask_iban, set_bank_data
     supplier = await _get_supplier_or_404(supplier_id, membership.tenant_id, db)
     if not payload.iban:
         raise HTTPException(422, {"field": "iban", "message": "Bitte die IBAN angeben."})
@@ -1139,7 +1139,7 @@ async def update_bank_data(
     await db.commit()
     await db.refresh(supplier)
     return {
-        "supplier_id": str(supplier.id), "iban": supplier.iban, "bic": supplier.bic,
+        "supplier_id": str(supplier.id), "iban_masked": mask_iban(supplier.iban), "bic": supplier.bic,
         "bank_name": supplier.bank_name, "bank_data_verified": supplier.bank_data_verified,
         "re_verification_required": changed,
     }

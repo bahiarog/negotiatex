@@ -4,6 +4,7 @@
 ALTER TABLE suppliers_v2 ADD COLUMN IF NOT EXISTS bank_data_entered_by VARCHAR(100);
 ALTER TABLE suppliers_v2 ADD COLUMN IF NOT EXISTS bank_data_entered_at TIMESTAMP;
 ALTER TABLE suppliers_v2 ADD COLUMN IF NOT EXISTS bank_data_verified_by VARCHAR(100);
+ALTER TABLE suppliers_v2 ADD COLUMN IF NOT EXISTS bank_data_editors JSON;
 
 CREATE TABLE IF NOT EXISTS supplier_master_events (
   id          UUID PRIMARY KEY,
