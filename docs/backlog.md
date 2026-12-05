@@ -60,7 +60,7 @@ Abgleich des Versprechens „kauft ein, prüft AGB und Konditionen, verhandelt, 
 | NX-035 | Stammdaten nach Zuschlag in den Lieferantenstamm übernehmen; Bankdaten-Prüfung im Vier-Augen-Prinzip mit Protokoll | erledigt (deployt d5e3019, Migration + E2E 54/54 am 05.12.2026) | M | mittel |
 | NX-036 | Belegte Einsparungen: Verhandlungsergebnis und Rechnungsbetrag nur mit Beleg oder als „manuell“ gekennzeichnet; CSV-Export | erledigt (deployt 8dd4d76, Migration + E2E 45/45 am 04.12.2026) | M | niedrig |
 | NX-037 | End-to-End-Abnahmetest je Versprechensteil (Mail-Stub, zweiter Mandant als Gegenprobe, Rollback), täglich | erledigt (deployt f9b2fdb, Cron 05:45 UTC, 25.11.2026: 34/34) | M | niedrig |
-| NX-038 | Folgepunkte NX-037: Preis im Verhandlungsentwurf als „8500.0000“ statt „8.500,00 €“ formatiert; Gegenproben des Durchgangstests mit Positivkontrolle (A sieht, B nicht); deploy.py baut das Backend auch bei reinen ops/-Aenderungen neu | QA-Freigabe 05.12.2026 (8d3a784), Deploy offen | S | niedrig |
+| NX-038 | Folgepunkte NX-037: Preis im Verhandlungsentwurf als „8500.0000“ statt „8.500,00 €“ formatiert; Gegenproben des Durchgangstests mit Positivkontrolle (A sieht, B nicht); deploy.py baut das Backend auch bei reinen ops/-Aenderungen neu | erledigt (deployt 14f8992, E2E 54/54 am 05.12.2026) | S | niedrig |
 
 ## Vorschläge Produkt-Agent (erster Lauf 02.12.2026, von Hand geprüft)
 
@@ -68,7 +68,7 @@ Abgleich des Versprechens „kauft ein, prüft AGB und Konditionen, verhandelt, 
 |---|---|---|---|---|
 | NX-100 | Anmeldung absichern: Rate-Limit für Login, Registrierung und Passwort-Reset (Limiter angelegt, aber an keiner Route aktiv, `app/main.py:24`); Passwort-Hash mit eigenem Salt je Nutzer statt `SECRET_KEY` als Salt (`app/routers/auth.py:63`, Umstellung beim nächsten Login); Token-Laufzeit 30 Tage prüfen; CORS `*` einschränken; Bot-Schutz Turnstile ist vorgesehen, aber nicht konfiguriert. `SECRET_KEY` ist auf dem Server gesetzt (geprüft 02.12.2026), der Fallback greift nicht. | erledigt (deployt 8dd4d76, 04.12.2026; Turnstile braucht Schlüssel von Rafael) | M | mittel |
 | NX-101 | Startseite nur mit belegbaren Aussagen: „verhandelt eigenständig – vollautomatisch“ widerspricht der Freigabepflicht (`landing/index.html:199`); „tausende Beschaffungsvorgänge“, „20 % Ø Kostensenkung“ und Benchmarkwerte unbelegt (`:205`, `:309`); feste Erfolgsanteile 15–25 % (`:275`, `:425-426`), obwohl die Preise offen sind. Vor der Kundenakquise klären (Irreführung, UWG §5). | erledigt (deployt 8dd4d76, 04.12.2026); Aussagenliste von Rafael zu bestätigen | S | hoch (vor Akquise) |
-| NX-102 | Startseite Folgepunkte: Cookie-Hinweis passt nicht (Seite nutzt localStorage, keine Cookies); Google Fonts fehlt in der Datenschutzerklärung; Abschnitte ohne id bleiben im EN-Modus deutsch; Inline-Raster im Architektur-Abschnitt hebelt Mobilansicht aus; tote Einträge in der Sprachumschaltung | QA-Freigabe 05.12.2026 (acb552e), Deploy offen; Schriften jetzt selbst ausgeliefert | S | niedrig |
+| NX-102 | Startseite Folgepunkte: Cookie-Hinweis passt nicht (Seite nutzt localStorage, keine Cookies); Google Fonts fehlt in der Datenschutzerklärung; Abschnitte ohne id bleiben im EN-Modus deutsch; Inline-Raster im Architektur-Abschnitt hebelt Mobilansicht aus; tote Einträge in der Sprachumschaltung | erledigt (deployt 14f8992, 05.12.2026; Schriften selbst ausgeliefert) | S | niedrig |
 
 ## Fahrplan (Analyse 17.10.2026)
 
