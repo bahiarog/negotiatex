@@ -610,6 +610,7 @@ function tabOverview(box, d, ws) {
         ${evidenceFields('inv-e')}
         <div class="hint">Damit wird die Einsparung als „realisiert“ ausgewiesen.</div>
         <div style="margin-top:10px"><button class="btn sm pri">Erfassen</button></div></form>` : ''}</div></div>
+    ${p.status === 'awarded' && (v.workspace || v.can_decide) ? '<div class="card" id="sm-card"><div class="card-h"><h3>Lieferantenstamm</h3></div><div class="card-b" id="sm"><span class="dim">Lade…</span></div></div>' : ''}
     ${d.candidates.length ? `<div class="card"><div class="card-h"><h3>Dienstleister</h3></div><ul class="list">${d.candidates.map(c => `<li><span>${esc(c.company_name)}${c.is_incumbent ? ' <span class="tag">Ihr Anbieter</span>' : ''}</span>
       <span class="tag ${c.has_offer ? 'good' : ['declined', 'rejected'].includes(c.status) ? 'bad' : ''}">${c.has_offer ? 'Angebot liegt vor' : esc(c.status_label)}</span></li>`).join('')}</ul></div>` : ''}
     <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -619,8 +620,46 @@ function tabOverview(box, d, ws) {
   </div></div>`;
   const $ = s => document.getElementById(s);
   if ($('inv')) $('inv').onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { clearErrors(); const ev = await evidencePayload(p.id, 'invoice', $('inv'), 'inv-e'); await api(`/projects/${p.id}/invoice`, { json: { amount: $('inv-a').value, ...ev } }); toast('Betrag erfasst'); reloadProject(); }); };
+  if ($('sm')) loadSupplierMaster(p, $('sm'));
   if ($('p-cancel')) $('p-cancel').onclick = e => { if (confirm('Vorhaben abbrechen? Offene Entwürfe werden verworfen.')) busy(e.target, async () => { await api(`/projects/${p.id}/cancel`, { method: 'POST' }); reloadProject(); }); };
   if ($('p-arch')) $('p-arch').onclick = e => busy(e.target, async () => { await api(`/projects/${p.id}/archive${p.archived_at ? '?restore=true' : ''}`, { method: 'POST' }); toast(p.archived_at ? 'Wiederhergestellt' : 'Archiviert'); reloadProject(); });
+}
+
+/* NX-035: Lieferantenstamm des beauftragten Dienstleisters, Bankdaten im Vier-Augen-Prinzip */
+const SM_ACTION = { created: 'Stammsatz angelegt', field_filled: 'Übernommen', field_conflict: 'Abweichung – nicht überschrieben',
+  bank_changed: 'Bankdaten eingetragen', bank_name_changed: 'Bankname geändert', bank_verified: 'Bankdaten bestätigt' };
+async function loadSupplierMaster(p, box) {
+  let m;
+  try { m = await api(`/projects/${p.id}/supplier-master`); }
+  catch (e) { box.innerHTML = `<span class="dim">${esc(e.message)}</span>`; return; }
+  const row = (k, val) => `<div>${k}</div><div>${val ? esc(val) : '<span class="na">—</span>'}</div>`;
+  const conflicts = m.events.filter(e => e.action === 'field_conflict');
+  const bankState = !m.iban_masked ? '<span class="tag">keine Bankdaten</span>'
+    : m.bank_data_verified ? `<span class="tag good">bestätigt</span> <span class="dim">${esc(m.bank_data_verified_by_name || '')} · ${dateDe(m.bank_data_verified_at)}</span>`
+    : `<span class="tag warn">nicht bestätigt</span> <span class="dim">eingetragen von ${esc(m.bank_data_entered_by_name || 'unbekannt')}</span>`;
+  box.innerHTML = `<div class="kv" style="grid-template-columns:130px 1fr">
+      ${row('Firma', m.name)}${row('Rechtsform', m.legal_form)}${row('Anschrift', m.address)}${row('USt-IdNr.', m.vat_id)}
+      ${row('Handelsregister', m.commercial_register_number)}${row('Ansprechpartner', [m.contact_name, m.email].filter(Boolean).join(' · '))}
+      <div>Bankdaten</div><div>${m.iban_masked ? esc(m.iban_masked) + (m.bic ? ' · ' + esc(m.bic) : '') + '<br>' : ''}${bankState}</div></div>
+    ${conflicts.length ? `<div class="note" style="margin-top:10px"><b>Abweichungen zur Prüfung</b> (nicht überschrieben):<br>${conflicts.map(c => `${esc(c.field)}: im Stamm „${esc(c.old)}“, im Stammblatt „${esc(c.new)}“`).join('<br>')}</div>` : ''}
+    ${m.can_verify ? `<form id="sm-v" style="margin-top:12px"><label class="f" for="sm-vn">Bankdaten prüfen und bestätigen (zweite Person)</label>
+        <input id="sm-vn" type="text" maxlength="500" placeholder="z. B. telefonisch beim Dienstleister rückbestätigt am …">
+        <div style="margin-top:8px"><button class="btn sm pri">Bankdaten bestätigen</button></div></form>` : ''}
+    ${m.can_edit_bank ? `<details style="margin-top:12px"><summary class="dim">Bankdaten ${m.iban_masked ? 'ändern' : 'eintragen'}</summary>
+      <form id="sm-b"><label class="f" for="sm-iban">IBAN</label><input id="sm-iban" type="text" data-field="iban" autocomplete="off">
+        <label class="f" for="sm-bic">BIC</label><input id="sm-bic" type="text" data-field="bic" autocomplete="off">
+        <label class="f" for="sm-bn">Bank</label><input id="sm-bn" type="text">
+        <div class="hint">Bankdaten nie aus einer E-Mail übernehmen. Nach dem Speichern muss eine zweite Person bestätigen.</div>
+        <div style="margin-top:8px"><button class="btn sm">Speichern</button></div></form></details>` : ''}
+    ${m.events.length ? `<details style="margin-top:12px"><summary class="dim">Protokoll (${m.events.length})</summary><ul class="list">${m.events.map(e => `<li><div><b>${esc(SM_ACTION[e.action] || e.action)}</b>${e.field ? ' · ' + esc(e.field) : ''}${e.new ? ' · ' + esc(e.new) : ''}<div class="dim">${dateDe(e.at)} · ${esc(e.actor || '')}${e.note ? ' · ' + esc(e.note) : ''}</div></div></li>`).join('')}</ul></details>` : ''}`;
+  const f = box.querySelector('#sm-b');
+  if (f) f.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => { clearErrors();
+    await api(`/projects/${p.id}/supplier-master/bank`, { method: 'PUT', json: { iban: box.querySelector('#sm-iban').value, bic: box.querySelector('#sm-bic').value || null, bank_name: box.querySelector('#sm-bn').value || null } });
+    toast('Bankdaten gespeichert – eine zweite Person muss bestätigen'); loadSupplierMaster(p, box); }); };
+  const vf = box.querySelector('#sm-v');
+  if (vf) vf.onsubmit = e => { e.preventDefault(); busy(e.submitter, async () => {
+    await api(`/projects/${p.id}/supplier-master/bank/verify`, { json: { note: box.querySelector('#sm-vn').value || null } });
+    toast('Bankdaten bestätigt'); loadSupplierMaster(p, box); }); };
 }
 
 /* NX-036: Nachweis fuer Verhandlungsergebnis und Abrechnung: Beleg hochladen oder begruenden */

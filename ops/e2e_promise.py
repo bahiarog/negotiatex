@@ -160,18 +160,22 @@ async def setup():
         kunde = User(name="E2E Kundin", email=f"e2e-kunde-{STAMP}@example.invalid", company_name=ta.company_name)
         experte = User(name="E2E Experte", email=f"e2e-experte-{STAMP}@example.invalid", company_name=ta.company_name)
         fremd = User(name="E2E Fremd", email=f"e2e-fremd-{STAMP}@example.invalid", company_name=tb.company_name)
-        db.add_all([kunde, experte, fremd])
+        pruefer = User(name="E2E Pruefer", email=f"e2e-pruefer-{STAMP}@example.invalid", company_name=ta.company_name)
+        db.add_all([kunde, experte, fremd, pruefer])
         await db.flush()
         db.add_all([
             Membership(tenant_id=ta.id, user_id=kunde.id, role=MembershipRole.member, roles_json=["customer"], can_decide=True),
             # Experte ist Inhaber: Loeschen im Data Center verlangt Einkaufsrolle UND Inhaber (Pruefung der Sperre)
             Membership(tenant_id=ta.id, user_id=experte.id, role=MembershipRole.owner, roles_json=["procurement"],
                        can_decide=False),
+            # zweite Person im Einkauf fuer das Vier-Augen-Prinzip (NX-035)
+            Membership(tenant_id=ta.id, user_id=pruefer.id, role=MembershipRole.member, roles_json=["procurement"],
+                       can_decide=False),
             Membership(tenant_id=tb.id, user_id=fremd.id, role=MembershipRole.owner, roles_json=["customer", "procurement"],
                        can_decide=True),
         ])
         await db.commit()
-        return {"a": ta.id, "b": tb.id, "kunde": kunde, "experte": experte, "fremd": fremd}
+        return {"a": ta.id, "b": tb.id, "kunde": kunde, "experte": experte, "fremd": fremd, "pruefer": pruefer}
 
 
 async def cleanup(tenant_ids, user_ids):
@@ -210,6 +214,7 @@ async def run(ctx):
     hk = {"Authorization": "Bearer " + make_token(str(kunde.id), kunde.email, False)}
     he = {"Authorization": "Bearer " + make_token(str(experte.id), experte.email, False)}
     hb = {"Authorization": "Bearer " + make_token(str(fremd.id), fremd.email, False)}
+    hp = {"Authorization": "Bearer " + make_token(str(ctx["pruefer"].id), ctx["pruefer"].email, False)}
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://e2e") as cl:
         async def call(method, path, headers, **kw):
             r = await cl.request(method, "/api/v1" + path, headers=headers, **kw)
@@ -301,12 +306,33 @@ async def run(ctx):
               and rej[1] == "E2E-Ablehnung" and rej[2] is not None)
 
         # ---- 4. Zuschlag, Belege gesperrt, Abrechnung -----------------------------------------------------
+        # Stammblatt des Dienstleisters (wie aus dem Selbstauskunfts-Link) vor dem Zuschlag
+        for fld, val in (("ust_id", "DE123456789"), ("rechtsform", "GmbH"), ("firmenname", "E2E Filmstudio GmbH")):
+            await call("PUT", f"/sourcing/candidates/{o['candidate_id']}/stammblatt", he,
+                       json={"field_name": fld, "value": val, "status": "eingegangen", "source": "e2e"})
         a = await call("POST", f"/projects/{pid}/award", hk, json={"offer_id": o["id"]})
         check("Zuschlag", "Vorhaben beauftragt", a["status"] == "awarded", a["status"])
         d = await call("GET", f"/projects/{pid}", he)
         async with admin_engine.connect() as c:
             award_drafts = (await c.execute(text("SELECT count(*) FROM rfq_actions WHERE tenant_id = :t AND kind = 'award_notice' "
                                                  "AND status = 'draft'"), {"t": tenant_id})).scalar()
+        # ---- Lieferantenstamm (NX-035) ----
+        sm = await call("GET", f"/projects/{pid}/supplier-master", he)
+        check("Stammdaten", "Nach Zuschlag in den Lieferantenstamm uebernommen, Abweichung nicht ueberschrieben",
+              sm.get("vat_id") == "DE123456789" and sm.get("legal_form") == "GmbH" and sm.get("name") == "E2E Filmstudio"
+              and any(e["action"] == "field_conflict" for e in sm.get("events") or []),
+              f"{sm.get('vat_id')}/{sm.get('legal_form')}/{sm.get('name')}")
+        r1 = await cl.put(f"/api/v1/projects/{pid}/supplier-master/bank", headers=he, json={"iban": "DE89370400440532013001"})
+        r2 = await cl.put(f"/api/v1/projects/{pid}/supplier-master/bank", headers=hk, json={"iban": "DE89370400440532013000"})
+        check("Stammdaten", "Ungueltige IBAN abgelehnt, Kundin ohne Einkauf darf keine Bankdaten pflegen",
+              r1.status_code == 422 and r2.status_code == 403, f"{r1.status_code}/{r2.status_code}")
+        await call("PUT", f"/projects/{pid}/supplier-master/bank", he, json={"iban": "DE89 3704 0044 0532 0130 00", "bic": "COBADEFFXXX"})
+        r3 = await cl.post(f"/api/v1/projects/{pid}/supplier-master/bank/verify", headers=he, json={})
+        check("Stammdaten", "Vier-Augen-Prinzip: wer eintraegt, kann nicht bestaetigen", r3.status_code == 409, str(r3.status_code))
+        sm = await call("POST", f"/projects/{pid}/supplier-master/bank/verify", hp, json={"note": "E2E rueckbestaetigt"})
+        check("Stammdaten", "Zweite Person bestaetigt; Protokoll nur mit maskierter IBAN",
+              sm.get("bank_data_verified") is True and any(e["action"] == "bank_verified" for e in sm.get("events") or [])
+              and "0532013000" not in json.dumps(sm), f"{sm.get('bank_data_verified')} {sm.get('iban_masked')}")
         check("Zuschlag", "Zusage nur als Entwurf (keine Mail ohne Freigabe)",
               len(mails_to(SUPPLIER)) == before and award_drafts == 1, f"{award_drafts} Entwurf")
         async with admin_engine.connect() as c:
@@ -439,12 +465,13 @@ async def run(ctx):
             names_ = zf.namelist()
             man = json.loads(zf.read("manifest.json"))
             bad_hash = [f["path"] for f in man["files"] if hashlib.sha256(zf.read(f["path"])).hexdigest() != f["sha256"]]
-        need = ["README.txt", "zeitstrahl.csv", "freigaben.csv", "ablehnungen.json", "nachrichten.json", "angebote.json",
+        need = ["README.txt", "lieferantenstamm.json", "zeitstrahl.csv", "freigaben.csv", "ablehnungen.json", "nachrichten.json", "angebote.json",
                 "pruefberichte.json", "ergebnis.json", "vorhaben.json", "betrieb.json"]
         has_docs = sum(1 for n in names_ if n.startswith("dokumente/") and not n.endswith(".fehlt.txt"))
         check("Pruefpaket", "Vollstaendig, jede Datei mit stimmendem SHA-256",
               r.status_code == 200 and all(n in names_ for n in need) and not bad_hash and has_docs >= 3
               and man.get("scope") == "customer" and "dokumente/dokumente.json" in names_
+              and not any(b"0532013000" in zf.read(n) for n in names_)
               and any(n.startswith("mails/") and n.endswith(".eml") for n in names_),
               f"{r.status_code}, {len(names_)} Dateien, {has_docs} Dokumente, Abweichungen {bad_hash[:3]}")
         fr = json.loads(zf.read("freigaben.json")) if zf else []
@@ -472,7 +499,7 @@ async def run(ctx):
               f"{len(SENT)} Mails abgefangen, {len(AI_CALLS)} KI-Attrappen, {len(SMTP_ATTEMPTS)} SMTP-Versuche")
 
 
-EXPECTED_CHECKS = 50 # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
+EXPECTED_CHECKS = 54 # bei neuen Pruefungen anpassen; eine stillschweigend ausgelassene Pruefung faellt so auf
 
 
 async def main():
@@ -487,7 +514,7 @@ async def main():
     finally:
         try:
             if ctx:
-                ok, remaining = await cleanup([ctx["a"], ctx["b"]], [ctx["kunde"].id, ctx["experte"].id, ctx["fremd"].id])
+                ok, remaining = await cleanup([ctx["a"], ctx["b"]], [ctx["kunde"].id, ctx["experte"].id, ctx["fremd"].id, ctx["pruefer"].id])
                 check("Aufraeumen", "Test-Mandanten vollstaendig geloescht", ok, ", ".join(remaining))
         except Exception as e:
             check("Aufraeumen", "Test-Mandanten vollstaendig geloescht", False, f"{type(e).__name__}: {str(e)[:200]}")

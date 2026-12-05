@@ -1128,21 +1128,14 @@ async def update_bank_data(
     zurueck auf False -- unabhaengig davon, ob vorher schon einmal verifiziert
     wurde. Der Datensatz ist danach fuer Zahlungszwecke erst wieder
     nutzbar, nachdem /bank-data/verify erneut explizit aufgerufen wurde."""
+    from services.supplier_master import set_bank_data
     supplier = await _get_supplier_or_404(supplier_id, membership.tenant_id, db)
-    changed = False
-    if payload.iban is not None and payload.iban != supplier.iban:
-        supplier.iban = payload.iban
-        changed = True
-    if payload.bic is not None and payload.bic != supplier.bic:
-        supplier.bic = payload.bic
-        changed = True
-    if payload.bank_name is not None and payload.bank_name != supplier.bank_name:
-        supplier.bank_name = payload.bank_name
-
-    if changed:
-        supplier.bank_data_verified = False
-        supplier.bank_data_verified_at = None
-
+    if not payload.iban:
+        raise HTTPException(422, {"field": "iban", "message": "Bitte die IBAN angeben."})
+    # NX-035: Pruefziffer, Protokoll, Bestaetigung zuruecksetzen -- gleiche Regeln wie im Vorhaben
+    changed = await set_bank_data(db, supplier, payload.iban, payload.bic if payload.bic is not None else supplier.bic,
+                                  payload.bank_name if payload.bank_name is not None else supplier.bank_name,
+                                  str(user.id))
     await db.commit()
     await db.refresh(supplier)
     return {
@@ -1157,14 +1150,13 @@ async def verify_bank_data(
     supplier_id: str, payload: VerifyPayload,
     user=Depends(get_current_user), membership=Depends(get_current_membership), db: AsyncSession = Depends(get_db),
 ):
-    """Menschlicher Verifikationsschritt -- NIE automatisch gesetzt."""
+    """Menschlicher Verifikationsschritt -- NIE automatisch gesetzt; Vier-Augen-Prinzip (NX-035). Ein im Payload
+    genanntes verified_by wird ignoriert: massgeblich ist die angemeldete Person."""
+    from services.supplier_master import verify_bank_data as _verify
     supplier = await _get_supplier_or_404(supplier_id, membership.tenant_id, db)
-    if not supplier.iban:
-        raise HTTPException(400, "Keine Bankdaten hinterlegt -- nichts zu verifizieren.")
-    supplier.bank_data_verified = True
-    supplier.bank_data_verified_at = datetime.utcnow()
+    await _verify(db, supplier, str(user.id))
     await db.commit()
-    return {"supplier_id": str(supplier.id), "bank_data_verified": True, "verified_by": payload.verified_by or str(user.id)}
+    return {"supplier_id": str(supplier.id), "bank_data_verified": True, "verified_by": str(user.id)}
 
 
 @router.post("/candidates/{candidate_id}/certificates")
