@@ -189,6 +189,10 @@ def _post_render_check(body: str, price: Decimal, strategy: NegotiationStrategy)
         if phrase in low:
             problems.append(f"Verbotene Formulierung im Text gefunden: '{phrase}'.")
 
+    # NX-038: Rohformat aus der Datenbank ("8500.0000", "8500.00") gehoert nicht in eine Mail an den Lieferanten
+    if re.search(r"\d\.\d{4}\b|\b\d{4,}\.\d{2}\b", body):
+        problems.append("Betrag im technischen Format statt im deutschen Format.")
+
     return problems
 
 
@@ -229,12 +233,9 @@ def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: 
     import os as _os
 
     def _fmt(n: Decimal) -> str:
-        # Deutsches Zahlenformat (Punkt als Tausendertrennzeichen), OHNE die
-        # restlichen Satzzeichen des Textes zu beeinflussen -- bewusst
-        # NICHT per globalem str.replace(",", ".") auf den ganzen Satz
-        # angewendet (das wuerde auch Aufzaehlungskommas in scope_text
-        # zerstoeren).
-        return f"{n:,.0f}".replace(",", ".")
+        # Deutsches Betragsformat "8.500,00" (NX-038) -- nur auf die Zahl angewendet, nie auf den ganzen Satz
+        # (das wuerde Aufzaehlungskommas in scope_text zerstoeren).
+        return f"{Decimal(n):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
     subject_fallback = f"{'' if live else 'TEST – '}Rueckfrage zu Angebot {case.title}"
     testnote = "" if live else "\n" + operating_mode.TEST_NOTE
@@ -271,9 +272,10 @@ def _render_email_text(case: Case, strategy: NegotiationStrategy, round_number: 
         user_prompt = (
             f"Runde: {round_number} von max. {strategy.max_rounds}\n"
             f"Fall-Titel: {case.title}\n"
-            f"Ausgangsangebot des Lieferanten: {strategy.starting_price_net} {strategy.currency} netto\n"
-            f"Unser Preisvorschlag in dieser Runde: {price} {strategy.currency} netto\n"
-            + (f"Vom Lieferanten erhaltenes Gegenangebot: {counter_price} {strategy.currency} netto\n" if counter_price else "")
+            f"Ausgangsangebot des Lieferanten: {_fmt(strategy.starting_price_net)} {strategy.currency} netto\n"
+            f"Unser Preisvorschlag in dieser Runde: {_fmt(price)} {strategy.currency} netto\n"
+            + (f"Vom Lieferanten erhaltenes Gegenangebot: {_fmt(counter_price)} {strategy.currency} netto\n" if counter_price else "")
+            + "Schreibe alle Betraege genau in dieser Schreibweise (deutsches Format mit Komma).\n"
             + f"Leistungsumfang (unveraenderlich): {strategy.scope_text}\n"
             f"Nutzungsrechte (unveraenderlich): {strategy.usage_rights_text}\n"
             f"Liefertermin (unveraenderlich): {strategy.delivery_date}\n"

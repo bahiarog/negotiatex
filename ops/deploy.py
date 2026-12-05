@@ -147,7 +147,9 @@ def main():
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     bdir = f"/root/negotiatex-deploy/{stamp}"
-    backend = any(not f.startswith("landing/") for f in changed)
+    # NX-038: Backend nur neu bauen, wenn sich Code oder Container-Definition geaendert haben (ops/ und landing/
+    # werden nur kopiert)
+    backend = any(f.startswith(("app/", "Dockerfile", "docker-compose.yml")) for f in changed)
     web = [f for f in changed if f.startswith("landing/")]
 
     print(f"\n1. Sicherung nach {bdir}")
@@ -176,6 +178,8 @@ done""", stdin=(paths + "\n").encode())
     if backend:
         print("3. Backend neu bauen und starten")
         ok = rebuild_backend()
+    else:
+        print("3. Backend unveraendert -- kein Neubau")
     print("4. nginx pruefen und neu laden")
     ok = reload_nginx() and ok
     print("5. Pruefungen")

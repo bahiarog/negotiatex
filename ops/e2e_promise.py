@@ -293,8 +293,8 @@ async def run(ctx):
         # Preis aus der bestaetigten Strategie (Ziel 8.000, hoechstens 15 % unter Angebot -> 8.500), nie ueber dem Angebot
         import re
         prices = [dec(x.replace(".", "").replace(",", ".")) if "," in x else dec(x) for x in re.findall(r"\d[\d.,]*\d", nb)]
-        check("Verhandlung", "Preis aus der Strategie, unter dem Angebotspreis", Decimal("8500") in prices,
-              nb[:120].replace("\n", " "))
+        check("Verhandlung", "Preis aus der Strategie im deutschen Format (8.500,00)", Decimal("8500") in prices
+              and "8.500,00" in nb and not re.search(r"\d\.\d{4}\b|\b\d{4,}\.\d{2}\b", nb), nb[:120].replace("\n", " "))
         before = len(mails_to(SUPPLIER))
         if neg:
             await call("POST", f"/projects/{pid}/drafts/negotiation/{neg[0]['id']}/reject", he, json={"reason": "E2E-Ablehnung"})
@@ -386,17 +386,26 @@ async def run(ctx):
         check("Pruefpfad", "Zeitstrahl vollstaendig", all(k in kinds for k in ("created", "started", "offer_received", "awarded", "invoiced")),
               ", ".join(sorted(set(kinds)))[:150])
         # Gegenprobe mit zweitem Test-Mandanten B: sieht nichts von A
+        # Gegenproben jeweils mit Positivkontrolle (NX-038): A erreicht dieselbe Ressource, B nicht
+        ra = await cl.get(f"/api/v1/projects/{pid}", headers=he)
         r = await cl.get(f"/api/v1/projects/{pid}", headers=hb)
-        check("Mandanten", "Mandant B sieht das Vorhaben von A nicht", r.status_code in (403, 404), str(r.status_code))
+        check("Mandanten", "Mandant B sieht das Vorhaben von A nicht", ra.status_code == 200 and r.status_code in (403, 404),
+              f"A {ra.status_code}, B {r.status_code}")
         r = await cl.get("/api/v1/projects", headers=hb)
         check("Mandanten", "Mandant B: Vorhabenliste ohne A", r.status_code == 200 and all(x.get("id") != pid for x in r.json()),
               str(r.status_code))
+        ra = await cl.get(f"/api/v1/projects/{pid}/documents/{doc_id}", headers=he)
         r = await cl.get(f"/api/v1/projects/{pid}/documents/{doc_id}", headers=hb)
-        check("Mandanten", "Mandant B kann Beleg von A nicht laden", r.status_code in (403, 404), str(r.status_code))
+        check("Mandanten", "Mandant B kann Beleg von A nicht laden", ra.status_code == 200 and r.status_code in (403, 404),
+              f"A {ra.status_code}, B {r.status_code}")
+        ra = await cl.get(f"/api/v1/mdc/documents/{doc_id}", headers=he)
         r = await cl.get(f"/api/v1/mdc/documents/{doc_id}", headers=hb)
-        check("Mandanten", "Mandant B: Data-Center-Dokument von A unsichtbar", r.status_code in (403, 404), str(r.status_code))
+        check("Mandanten", "Mandant B: Data-Center-Dokument von A unsichtbar", ra.status_code == 200 and r.status_code in (403, 404),
+              f"A {ra.status_code}, B {r.status_code}")
         r = await cl.post(f"/api/v1/projects/{pid}/offers/{o['id']}/review", headers=hb)
-        check("Mandanten", "Mandant B kann Angebot von A nicht pruefen lassen", r.status_code in (403, 404), str(r.status_code))
+        ra = await cl.post(f"/api/v1/projects/{pid}/offers/{o['id']}/review", headers=he)  # 429 = Zugriff ok, nur gedrosselt
+        check("Mandanten", "Mandant B kann Angebot von A nicht pruefen lassen", ra.status_code in (200, 429) and r.status_code in (403, 404),
+              f"A {ra.status_code}, B {r.status_code}")
         # zusaetzlich: echtes fremdes Vorhaben fuer A unsichtbar (nur wenn es eins gibt; zaehlt nicht mit)
         async with admin_engine.connect() as c:
             other = (await c.execute(text("SELECT id FROM projects WHERE tenant_id <> ALL(:t) LIMIT 1"),
