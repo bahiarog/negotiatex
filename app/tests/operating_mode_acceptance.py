@@ -116,6 +116,16 @@ def texts():
     s, b = _render_email_text(case, st, 2, Decimal("9000"), Decimal("9500"), True)
     check("Verhandlung produktiv: ohne Testlauf", ("TEST" in s, "Testlauf" in b), (False, False))
     check("Verhandlung produktiv: Preis drin", "9.000" in b, True)
+    # NX-038: deutsches Betragsformat; Datumsangaben loesen keine Formatwarnung aus
+    from routers.negotiation import _post_render_check
+    st2 = types.SimpleNamespace(starting_price_net=Decimal("10000.0000"), scope_text="Film", usage_rights_text="bis 31.12.2027",
+                                delivery_date="15.01.2027", max_rounds=2, currency="EUR", round1_price_net=Decimal("8500.0000"),
+                                round2_price_net=Decimal("9000.0000"), price_cap_net=Decimal("9500.0000"))
+    s, b = _render_email_text(case, st2, 1, Decimal("8500.0000"), None, True)
+    check("Betrag als 8.500,00 und 10.000,00", ("8.500,00" in b, "10.000,00" in b), (True, True))
+    check("Vorlage mit Datum 15.01.2027 ohne Formatwarnung", _post_render_check(b, Decimal("8500.0000"), st2), [])
+    check("Rohformat wird erkannt", any("technischen Format" in x for x in
+                                         _post_render_check("Preis 8500.0000 EUR, Termin 15.01.2027", Decimal("8500.0000"), st2)), True)
     check("KI-Anweisung Test", "Testlauf, keine Beauftragung." in _system_prompt(False), True)
     check("KI-Anweisung produktiv", ("Testlauf" in _system_prompt(True), "{" in _system_prompt(True)), (False, False))
 

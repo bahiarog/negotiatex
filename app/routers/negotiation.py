@@ -168,6 +168,18 @@ def _pre_render_check(strategy: NegotiationStrategy, round_number: int, price: D
     return problems
 
 
+def _raw_amounts(price, strategy) -> set:
+    """Technische Schreibweisen der Betraege dieses Falls (Punkt als Dezimaltrenner)."""
+    out = set()
+    for v in (price, getattr(strategy, "starting_price_net", None), getattr(strategy, "round1_price_net", None),
+              getattr(strategy, "round2_price_net", None), getattr(strategy, "price_cap_net", None)):
+        if v is None:
+            continue
+        d = Decimal(str(v))
+        out |= {str(v), f"{d:.4f}", f"{d:.2f}"}
+    return {x for x in out if "." in x}
+
+
 def _post_render_check(body: str, price: Decimal, strategy: NegotiationStrategy) -> list[str]:
     """Best-Effort-Textscan NACH der Textgenerierung. Das ist KEINE formale
     Garantie, sondern eine zusaetzliche Plausibilitaetspruefung: (a) taucht
@@ -189,8 +201,9 @@ def _post_render_check(body: str, price: Decimal, strategy: NegotiationStrategy)
         if phrase in low:
             problems.append(f"Verbotene Formulierung im Text gefunden: '{phrase}'.")
 
-    # NX-038: Rohformat aus der Datenbank ("8500.0000", "8500.00") gehoert nicht in eine Mail an den Lieferanten
-    if re.search(r"\d\.\d{4}\b|\b\d{4,}\.\d{2}\b", body):
+    # NX-038: Rohformat der bekannten Betraege ("8500.0000", "8500.00") gehoert nicht in eine Mail an den
+    # Lieferanten. Gezielt nur diese Schreibweisen -- ein allgemeines Muster traefe auch Daten wie 15.01.2027.
+    if any(raw in body for raw in _raw_amounts(price, strategy)):
         problems.append("Betrag im technischen Format statt im deutschen Format.")
 
     return problems

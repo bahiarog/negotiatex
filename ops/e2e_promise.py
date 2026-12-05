@@ -294,7 +294,7 @@ async def run(ctx):
         import re
         prices = [dec(x.replace(".", "").replace(",", ".")) if "," in x else dec(x) for x in re.findall(r"\d[\d.,]*\d", nb)]
         check("Verhandlung", "Preis aus der Strategie im deutschen Format (8.500,00)", Decimal("8500") in prices
-              and "8.500,00" in nb and not re.search(r"\d\.\d{4}\b|\b\d{4,}\.\d{2}\b", nb), nb[:120].replace("\n", " "))
+              and "8.500,00" in nb and "8500.0000" not in nb and "8500.00" not in nb, nb[:120].replace("\n", " "))
         before = len(mails_to(SUPPLIER))
         if neg:
             await call("POST", f"/projects/{pid}/drafts/negotiation/{neg[0]['id']}/reject", he, json={"reason": "E2E-Ablehnung"})
@@ -403,7 +403,9 @@ async def run(ctx):
         check("Mandanten", "Mandant B: Data-Center-Dokument von A unsichtbar", ra.status_code == 200 and r.status_code in (403, 404),
               f"A {ra.status_code}, B {r.status_code}")
         r = await cl.post(f"/api/v1/projects/{pid}/offers/{o['id']}/review", headers=hb)
-        ra = await cl.post(f"/api/v1/projects/{pid}/offers/{o['id']}/review", headers=he)  # 429 = Zugriff ok, nur gedrosselt
+        # Positivkontrolle: 429 = Zugriff ok, nur gedrosselt. Achtung: Bei 200 laeuft eine erneute Pruefung (hier mit
+        # KI-Attrappe, kostenlos); im Echtbetrieb wuerde das eine KI-Pruefung ausloesen.
+        ra = await cl.post(f"/api/v1/projects/{pid}/offers/{o['id']}/review", headers=he)
         check("Mandanten", "Mandant B kann Angebot von A nicht pruefen lassen", ra.status_code in (200, 429) and r.status_code in (403, 404),
               f"A {ra.status_code}, B {r.status_code}")
         # zusaetzlich: echtes fremdes Vorhaben fuer A unsichtbar (nur wenn es eins gibt; zaehlt nicht mit)
