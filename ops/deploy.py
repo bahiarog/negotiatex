@@ -173,16 +173,17 @@ done""", stdin=(paths + "\n").encode())
             tar.addfile(info, io.BytesIO(local[f]))
     # set -e: scheitert ein Kopierschritt, fehlt das abschliessende 'ok' -> unten Ruecksprung auf die Sicherung
     copied = remote(f"""set -e
+exec 2>&1
 tar -xzf - -C / --no-same-owner
 {''.join(f'docker exec {NGINX} mkdir -p {shlex.quote(os.path.dirname(target(f)))}' + chr(10) + f'docker cp {shlex.quote(target(f))} {NGINX}:{shlex.quote(target(f))}' + chr(10) for f in web)}echo ok""", stdin=buf.getvalue(), check=False)
 
     ok = copied.strip().endswith("ok")
     if not ok:
-        print("  Kopieren fehlgeschlagen -- Ruecksprung")
+        print("  Kopieren fehlgeschlagen -- Ruecksprung" + (f": {copied.strip()[-300:]}" if copied.strip() else ""))
     if backend and ok:
         print("3. Backend neu bauen und starten")
         ok = rebuild_backend()
-    else:
+    elif not backend:
         print("3. Backend unveraendert -- kein Neubau")
     print("4. nginx pruefen und neu laden")
     ok = reload_nginx() and ok
