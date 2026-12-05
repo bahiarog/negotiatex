@@ -1687,6 +1687,9 @@ async def create_supplier_master(project_id: str, access: Access = Depends(get_a
     _require_master_editor(access)
     p = await _get_project(project_id, access, db)
     cand = await _awarded_candidate(db, p)
+    await db.refresh(cand, with_for_update=True)   # gleichzeitige Aufrufe legen keinen zweiten Stammsatz an
+    if cand.existing_supplier_id:
+        raise HTTPException(409, "Für diesen Dienstleister gibt es bereits einen Stammsatz.")
     await _transfer_master_data(db, p, cand, str(access.user.id))
     await db.commit()
     return await get_supplier_master(project_id, access, db)
