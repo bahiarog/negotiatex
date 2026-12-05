@@ -123,7 +123,6 @@ footer { padding: 48px 24px 24px; border-top: 1px solid var(--border); }
 .cookie-actions { display: flex; gap: 12px; flex-shrink: 0; }
 .cookie-btn-accept { background: var(--gold); color: var(--on-accent); border: none; padding: 10px 24px; border-radius: 6px; font-size: 13px; font-weight: 500; cursor: pointer; font-family: 'DM Sans', sans-serif; }
 .cookie-btn-accept:hover { background: var(--gold-light); }
-.cookie-btn-decline { background: transparent; color: var(--text-muted); border: 1px solid var(--border); padding: 10px 20px; border-radius: 6px; font-size: 13px; cursor: pointer; font-family: 'DM Sans', sans-serif; }
 
 @media (max-width: 960px) {
   nav { padding: 16px 24px; }
